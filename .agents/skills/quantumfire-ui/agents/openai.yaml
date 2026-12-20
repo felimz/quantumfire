@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuantumFire interface"
+  short_description: "Check the planner across layouts and themes"
+  default_prompt: "Use $quantumfire-ui to check the planner across layouts and themes for the current change."

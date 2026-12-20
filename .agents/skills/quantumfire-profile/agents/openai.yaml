@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuantumFire performance"
+  short_description: "Compare simulation speed and results by path count"
+  default_prompt: "Use $quantumfire-profile to compare simulation speed and results by path count for the current change."

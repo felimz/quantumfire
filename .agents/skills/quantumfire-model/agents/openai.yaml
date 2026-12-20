@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuantumFire model"
+  short_description: "Check annual cash flow and retirement outcomes"
+  default_prompt: "Use $quantumfire-model to check annual cash flow and retirement outcomes for the current change."
