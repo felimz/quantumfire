@@ -340,12 +340,15 @@ test("planning uses the current year and age on December 31 without date or basi
 test("cancelling a dispatched large run terminates its worker and permits a fresh run", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("main")).toHaveAttribute("data-run-status", "ready", { timeout: 15000 });
-  const nextWorker = page.waitForEvent("worker");
+  // Match the coordinator, not a sample worker from a pool. Firefox can
+  // announce a worker before its module has installed its message handler.
+  const nextWorker = page.waitForEvent("worker", worker => worker.url().includes("/simulation.worker"));
   await page.getByRole("combobox", { name: "Number of Monte Carlo simulations" }).selectOption("40000");
   const worker = await nextWorker;
   const closed = new Promise<void>(resolve => worker.once("close", () => resolve()));
+  await expect.poll(() => worker.evaluate(() => typeof self.onmessage)).toBe("function");
   await page.getByRole("button", { name: "Cancel run", exact: true }).click();
-  await closed;
+  await test.step("Confirm the dispatched simulation worker closed", () => closed);
   await expect(page.locator("main")).toHaveAttribute("data-run-status", "cancelled");
   await expect(page.getByText("Previous result shown. Current inputs are pending.", { exact: true })).toBeVisible();
   await expect(page.getByText("● Calculating...")).toBeHidden();
