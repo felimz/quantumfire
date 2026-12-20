@@ -10,7 +10,7 @@ export function canonical(value) {
   if(Array.isArray(value)) return "["+value.map(canonical).join(",")+"]";
   return JSON.stringify(value);
 }
-const ROOT_INPUTS=["package.json","package-lock.json",".node-version",".npm-version","index.html","vite.config.ts","vitest.config.ts","tsconfig.json","postcss.config.mjs",".browserslistrc","browserslist.config.js"];
+const ROOT_INPUTS=["package.json","pnpm-lock.yaml",".node-version","pnpm-workspace.yaml","index.html","vite.config.ts","vitest.config.ts","tsconfig.json","postcss.config.mjs",".browserslistrc","browserslist.config.js"];
 export function isBuildInputPath(relative) {
   return ROOT_INPUTS.includes(relative) || /^(src|scripts|public)\//.test(relative) && !relative.split("/").includes("__tests__") && !/\.(test|spec)\.[cm]?[jt]sx?$/.test(relative);
 }
@@ -43,7 +43,7 @@ export function createBuildSnapshot(root,options={}) {
   const compiler={node:process.versions.node,vite:require("vite/package.json").version,
     typescript:require("typescript/package.json").version,platform:process.platform,arch:process.arch};
   const recipe={version:1,context:options.context ?? "headless",sourceDigest:digest(canonical(inputs)),
-    dependencyLockDigest:digest(readFileSync(path.join(root,"package-lock.json"))),
+    dependencyLockDigest:digest(readFileSync(path.join(root,"pnpm-lock.yaml"))),
     assumptionsDigest:digest(canonical(spec)),mode:options.mode ?? "headless",basePath:options.basePath ?? null,
     publicEnvDigest:digest(canonical(options.publicEnv ?? {})),definesDigest:digest(canonical(options.defines ?? {})),compiler,
     outputOptions:options.outputOptions ?? {}};

@@ -24,12 +24,22 @@ if (!(Test-Path -LiteralPath $qfNodeExecutable)) {
 }
 if ((& $qfNodeExecutable --version) -ne "v$qfNodeVersion") { throw 'Pinned Node executable version mismatch' }
 $env:Path = "$qfNodeDirectory;$env:Path"
-$qfNpmVersion = (Get-Content -LiteralPath (Join-Path $qfToolRoot '.npm-version') -Raw).Trim()
-if ($qfNpmVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid pinned npm version' }
-if ((& (Join-Path $qfNodeDirectory 'npm.cmd') --version) -ne $qfNpmVersion) {
-  if (!$Install) { throw 'Pinned npm is missing. Run . ./scripts/Use-Tools.ps1 -Install first.' }
-  & (Join-Path $qfNodeDirectory 'npm.cmd') install --global --prefix $qfNodeDirectory "npm@$qfNpmVersion"
-  if ($LASTEXITCODE -ne 0) { throw 'Could not install pinned npm' }
+$qfPackage = Get-Content -LiteralPath (Join-Path $qfToolRoot 'package.json') -Raw | ConvertFrom-Json
+if ($qfPackage.packageManager -notmatch '^pnpm@(\d+\.\d+\.\d+)$') { throw 'Expected an exact pnpm packageManager pin' }
+$qfPnpmVersion = $Matches[1]
+$qfCorepack = Join-Path $qfNodeDirectory 'corepack.cmd'
+$qfPnpm = Join-Path $qfNodeDirectory 'pnpm.cmd'
+if ($Install) {
+  & $qfCorepack enable --install-directory $qfNodeDirectory pnpm
+  if ($LASTEXITCODE -ne 0) { throw 'Could not enable project-local pnpm' }
+  & $qfCorepack "pnpm@$qfPnpmVersion" --version
+  if ($LASTEXITCODE -ne 0) { throw 'Could not provision the pinned pnpm release' }
 }
-if ((& (Join-Path $qfNodeDirectory 'npm.cmd') --version) -ne $qfNpmVersion) { throw 'Pinned npm version mismatch' }
-Write-Host "Using Node $qfNodeVersion from the project tools directory."
+if (!(Test-Path -LiteralPath $qfPnpm)) { throw 'Run . ./scripts/Use-Tools.ps1 -Install first.' }
+Push-Location -LiteralPath $qfToolRoot
+try {
+  if ((& $qfPnpm --version) -ne $qfPnpmVersion) { throw 'Pinned pnpm version mismatch' }
+} finally {
+  Pop-Location
+}
+Write-Host "Using Node $qfNodeVersion and pnpm $qfPnpmVersion from the project tools directory."

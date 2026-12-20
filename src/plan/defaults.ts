@@ -145,14 +145,3 @@ export const DEFAULT_PARAMS: SimulationParams = {
 
 export const INTERACTIVE_SIMULATION_COUNTS = [5_000, 10_000, 20_000, 40_000] as const;
 export const MAX_INTERACTIVE_SIMULATIONS = INTERACTIVE_SIMULATION_COUNTS[INTERACTIVE_SIMULATION_COUNTS.length - 1];
-
-export const COLORS = {
-  primary: "#176fa0",
-  secondary: "#467585",
-  danger: "#963f34",
-  warning: "#a46623",
-  neutral: "#52636f",
-  grid: "#c5cfd6",
-  background: "#ffffff",
-  deterministic: "#a46623",
-} as const;

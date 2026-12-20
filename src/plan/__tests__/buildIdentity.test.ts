@@ -8,7 +8,7 @@ const workspace=path.resolve(".workspace");
 mkdirSync(workspace,{recursive:true});
 const fixture=mkdtempSync(path.join(workspace,"build-identity-test-"));
 const put=(file:string,content:string)=>{mkdirSync(path.dirname(path.join(fixture,file)),{recursive:true});writeFileSync(path.join(fixture,file),content);};
-put("package.json",'{"type":"module"}');put("package-lock.json",'{"lockfileVersion":3}');
+put("package.json",'{"type":"module"}');put("pnpm-lock.yaml","lockfileVersion: '9.0'");put("pnpm-workspace.yaml","onlyBuiltDependencies: [esbuild]");
 put("src/engine/assumptionSpec.json",readFileSync("src/engine/assumptionSpec.json","utf8"));
 put("src/runtime.ts","export const value=1;");put("postcss.config.mjs","export default {};");
 afterAll(()=>{
@@ -28,13 +28,13 @@ describe("content-derived build identity",()=>{
     expect(isBuildInputPath(".workspace/probe.ts")).toBe(false);
   });
   it("changes for runtime, PostCSS, dependency-lock and assumption edits",()=>{
-    for(const file of ["src/runtime.ts","postcss.config.mjs","package-lock.json","src/engine/assumptionSpec.json"]) {
+    for(const file of ["src/runtime.ts","postcss.config.mjs","pnpm-lock.yaml","pnpm-workspace.yaml","src/engine/assumptionSpec.json"]) {
       const previous=readFileSync(path.join(fixture,file),"utf8"),before=createBuildSnapshot(fixture);
-      const next=file.endsWith(".json") ? JSON.stringify({...JSON.parse(previous),fixtureChange:true}) : previous+"\n// changed";
+      const next=file.endsWith(".json") ? JSON.stringify({...JSON.parse(previous),fixtureChange:true}) : previous+(file.endsWith(".yaml") ? "\n# changed" : "\n// changed");
       put(file,next);const after=createBuildSnapshot(fixture);
       expect(after.identity.sourceDigest).not.toBe(before.identity.sourceDigest);
       expect(after.identity.buildSpecId).not.toBe(before.identity.buildSpecId);
-      if(file==="package-lock.json") expect(after.identity.dependencyLockDigest).not.toBe(before.identity.dependencyLockDigest);
+      if(file==="pnpm-lock.yaml") expect(after.identity.dependencyLockDigest).not.toBe(before.identity.dependencyLockDigest);
       if(file.includes("assumptionSpec")) expect(after.identity.assumptionsDigest).not.toBe(before.identity.assumptionsDigest);
       put(file,previous);
     }

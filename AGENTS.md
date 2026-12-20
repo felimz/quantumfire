@@ -11,8 +11,8 @@ QuantumFire is an annual retirement planner. Keep the meaningful choices visible
 
 ## Local workflow
 
-Match Node and npm to `.node-version` and `.npm-version`. If the checkout includes `scripts/Use-Tools.ps1`, run `. ./scripts/Use-Tools.ps1` from the repository root in PowerShell. Its `-Install` option provisions the pinned tools locally. Use `npm ci` for a clean dependency setup when needed. Avoid changing the user's global tools.
+Match Node and pnpm to `.node-version` and the `packageManager` field of `package.json`. If the checkout includes `scripts/Use-Tools.ps1`, run `. ./scripts/Use-Tools.ps1` from the repository root in PowerShell. Its `-Install` option provisions the pinned tools locally. Use `pnpm install --frozen-lockfile` for a clean dependency setup when needed. Avoid changing the user's global tools.
 
-Run the smallest relevant regression first. The project checks are `npm run typecheck`, `npm run lint`, `npm run test`, `npx playwright test` and `npm run build`. Use the applicable set for the change. The default Playwright config starts its own dev server on port 3000. A browser pass against that server establishes development behavior. Check the built output separately when delivering a preview.
+Run the smallest relevant regression first. The project checks are `pnpm run typecheck`, `pnpm run lint`, `pnpm run test`, `pnpm exec playwright test` and `pnpm run build`. Use the applicable set for the change. The default Playwright config starts its own dev server on port 3000. A browser pass against that server establishes development behavior. Check the built output separately when delivering a preview.
 
 Keep profiles, comparisons and scratch material private. Check `git check-ignore .workspace/probe` before using `.workspace/`. If it is tracked or unignored, use a private directory outside the checkout. Keep public documentation, test inputs and runtime dependencies in the project. Do not put personal plan data in fixtures or shareable links.

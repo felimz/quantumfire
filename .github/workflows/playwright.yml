@@ -13,16 +13,16 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version-file: .node-version
-    - name: Pin npm
-      run: npm install --global "npm@$(cat .npm-version)"
+    - name: Enable pinned pnpm
+      run: corepack enable pnpm
     - name: Install dependencies
-      run: npm ci
+      run: pnpm install --frozen-lockfile
     - name: Install Playwright Browsers
-      run: npx playwright install --with-deps
+      run: pnpm exec playwright install --with-deps
     - name: Verify diagnostic size controls
       run: node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs
     - name: Run Playwright tests
-      run: npx playwright test --reporter=line,html,json
+      run: pnpm exec playwright test --reporter=line,html,json
       env:
         PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/ci-results.json
         PLAYWRIGHT_HTML_OPEN: never

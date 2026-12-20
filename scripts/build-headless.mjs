@@ -6,7 +6,7 @@ import {buildIdentityIntegration} from "./build-identity.mjs";
 
 const root=path.resolve(fileURLToPath(new URL("..",import.meta.url)));
 const requested=process.argv[2];
-if(!requested || process.argv.length!==3) throw new Error("Usage: npm run build:headless -- <new output directory>");
+if(!requested || process.argv.length!==3) throw new Error("Usage: pnpm run build:headless <new output directory>");
 const output=path.resolve(requested);
 // Never clear an existing directory, including after an interrupted build.
 if(existsSync(output) && readdirSync(output).length) throw new Error("Headless output directory must be new or empty");

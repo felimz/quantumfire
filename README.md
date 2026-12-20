@@ -48,31 +48,31 @@ The Market panel accepts arithmetic annual means or compound-growth inputs, with
 ## Getting Started
 
 ```powershell
-. ./scripts/Use-Tools.ps1 -Install # Project-local Node and npm; SHA-256 verifies Node
-npm ci
-npm run dev                      # http://127.0.0.1:3000
+. ./scripts/Use-Tools.ps1 -Install # Project-local Node and pnpm; SHA-256 verifies Node
+pnpm install --frozen-lockfile
+pnpm run dev                      # http://127.0.0.1:3000
 ```
 
-Other platforms should install the exact versions in `.node-version` and `.npm-version`, then run `npm ci`. CI uses these same pins. Development serving defaults to loopback. Run `npx playwright install` before browser tests after a Playwright update.
+For later PowerShell sessions run `. ./scripts/Use-Tools.ps1`. On other platforms enable pnpm with `corepack enable pnpm` under the pinned Node version. Use the exact versions in `.node-version` and the `packageManager` field of `package.json`, then run `pnpm install --frozen-lockfile`. CI uses these same pins. Development serving defaults to loopback. Run `pnpm exec playwright install` before browser tests after a Playwright update.
 
 ## Verification
 
 | Command | What it checks |
 | --- | --- |
-| `npm run validate` | TypeScript, ESLint and serial Vitest tests |
+| `pnpm run validate` | TypeScript, ESLint and serial Vitest tests |
 | `node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs` | Capture and recovery of CI diagnostics |
-| `npx playwright test --workers=1` | Development server in Chromium, Firefox and WebKit |
-| `npm run build` | TypeScript and production browser bundles |
-| `npm run build:headless -- .workspace/replay-01` | Headless engine and build manifest in a new directory |
+| `pnpm exec playwright test --workers=1` | Development server in Chromium, Firefox and WebKit |
+| `pnpm run build` | TypeScript and production browser bundles |
+| `pnpm run build:headless .workspace/replay-01` | Headless engine and build manifest in a new directory |
 
-Close any server using port 3000 before the browser suite. Use `npm run preview` to inspect the production build. For CI log recovery see [the diagnostics guide](scripts/CI-DIAGNOSTICS.md).
+Close any server using port 3000 before the browser suite. Use `pnpm run preview` to inspect the production build. For CI log recovery see [the diagnostics guide](scripts/CI-DIAGNOSTICS.md).
 
 ## How a run works
 
 | Stage | Responsibility |
 | --- | --- |
 | [Plan](src/plan) | Defaults, units, supported counts, history, derived inputs, validation and identity. URL parsing and migration stay in [url.ts](src/utils/url.ts). |
-| [Run controller](src/store/runController.ts) | Freeze the requested plan, schedule work and check that the completed result belongs to the active request. |
+| [Run controller](src/store/runController.ts) | Snapshot the requested plan, schedule work and check that the completed result belongs to the active request. |
 | [Annual runner](src/engine/simulation.ts) | Prepare the timeline, trade dates and allocation targets. Reset accounts and random streams between paths. Each year funds consumption, applies returns, settles remaining tax and closes the ledger. |
 | [Sampling](src/engine/monteCarloSamples.ts) | Collect seeded path outcomes and merge ordered raw samples from workers. |
 | [Projection](src/engine/projection.ts) | Compute age-specific distributions and mortality weighting. Select actual histories by terminal rank. The median of each year can come from a different path. |
@@ -84,6 +84,6 @@ The main run and optional comparisons share [worker scheduling](src/store/worker
 ## Checking a change to the simulator
 
 1. Record the current plan, build, path count and seed. Use the [replay example](technical_model.md#run-identity-and-replay) to compare runs with identical inputs. Check the annual ledger, selected paths, outcome distributions and CSV. Check build identity independently because it changes when source files move.
-2. Run `npx vitest run src/engine/__tests__/profiling.test.ts` for phase timings and retained array sizes. Run `npx playwright test tests/e2e/benchmark_ui.spec.ts --workers=1` for the custom 40% bond case. This benchmark overrides spending, fees and yields. For the default, start at the root URL with no query and measure each supported count through matching ready state and result size.
+2. Run `pnpm exec vitest run src/engine/__tests__/profiling.test.ts` for phase timings and retained array sizes. Run `pnpm exec playwright test tests/e2e/benchmark_ui.spec.ts --workers=1` for the custom 40% bond case. This benchmark overrides spending, fees and yields. For the default, start at the root URL with no query and measure each supported count through matching ready state and result size.
 3. Keep warm and cold measurements separate, compare on the same machine, alternate build order and avoid competing tests. Include a nonzero bond allocation and a tax-sensitive plan when checking changes to market or funding logic.
 4. Keep profiles and local scenario data in ignored `.workspace/`. Use synthetic fixtures in tests. Check the staged diff for personal inputs before publishing.

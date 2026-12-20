@@ -116,7 +116,7 @@ Development results identify the mutable source snapshot and worker module, with
 A browser-free build uses the same engine and binds a separate headless recipe:
 
 ```powershell
-npm run build:headless -- .workspace/headless-replay
+pnpm run build:headless .workspace/headless-replay
 ```
 
 The output directory must be new or empty; the builder does not clear existing artifacts. Import `headless-engine.mjs` from Node and pass the retained scenario, count and seed:
@@ -212,4 +212,4 @@ Inputs are validated at URL, store, worker and engine boundaries. Runs carry req
 
 The RNG is Mulberry32 with Box-Muller Gaussian and Knuth Poisson sampling. The current version forks stable path/year/component streams. Care, diffusion, CPI, dependence and jump count/severity draws cannot consume each other's streams. Changed economic laws still change their intended outcomes. A selected path's seed and ID reproduce its detailed financial ledger through the same engine.
 
-Local tooling is pinned in .node-version, .npm-version and the lockfile. Unit tests, deterministic rule examples, strict browser interaction tests, resource measurements and empirical/model assessment are separate evidence layers. Passing unit or browser tests does not establish finance-rule completeness or market calibration. No live deployment, hosted CI, native mobile/low-memory capacity or complete independent release qualification is implied by this document.
+Local tooling is pinned in .node-version, the packageManager field in package.json and the lockfile. Unit tests, deterministic rule examples, strict browser interaction tests, resource measurements and empirical/model assessment are separate evidence layers. Passing unit or browser tests does not establish finance-rule completeness or market calibration. No live deployment, hosted CI, native mobile/low-memory capacity or complete independent release qualification is implied by this document.

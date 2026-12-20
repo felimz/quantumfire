@@ -178,7 +178,7 @@ test("compound-return input converts to canonical arithmetic scenario values",as
 test("Monte Carlo simulation updates when retirement age changes", async ({
   page,
 }) => {
-  // 1. Navigate to the app (the webServer config ensures localhost:4000 is running)
+  // 1. Navigate to the app (the webServer config ensures 127.0.0.1:3000 is running)
   await page.goto("/");
 
   // 2. Wait for the initial simulation to render

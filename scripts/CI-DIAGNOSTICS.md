@@ -1,6 +1,6 @@
 # Recovering CI failure evidence without artifact storage
 
-Both workflows use public standard `ubuntu-latest` runners. They do not save npm
+Both workflows use public standard `ubuntu-latest` runners. They do not save pnpm
 caches or upload artifacts. Tests, retries, thresholds and timeouts are unchanged.
 Line, HTML and JSON reporters run together. On failure, the report packager keeps
 its existing 64 MiB envelope and overflow behavior: oversized optional rich

@@ -7,12 +7,8 @@ import { useSimulationStore } from "./useSimulationStore";
 import { createWorkerJobController, type JobWorker } from "./workerJobController";
 
 type Comparison = Exclude<WorkerRequest, { type: "simulate" }>;
-type Input = Omit<Comparison, "requestId" | "parameterHash" | "buildIdentity">;
-type ComparisonInput = Input &
-  (
-    | { type: "heatmap_batch"; cells: { x: number; y: number }[] }
-    | { type: "market_robustness" | "tax_strategy" }
-  );
+type WithoutIdentity<T> = T extends Comparison ? Omit<T, "requestId" | "parameterHash" | "buildIdentity"> : never;
+type ComparisonInput = WithoutIdentity<Comparison>;
 type Job<T> = { hash: string; result: T | null; error: string | null; running: boolean };
 
 /** A comparison belongs to the source plan and precision that requested it.
