@@ -11,6 +11,8 @@
 
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
+import { collectMonteCarloSamples } from "../monteCarloSamples";
+import { selectMedian } from "../statistics";
 import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { suppliedIraHistory } from "./fixtures/accountHistory";
 
@@ -535,36 +537,20 @@ describe("Jump Diffusion in Simulation", () => {
       salary: 0,
     };
 
-    // Run many paths with and without jump diffusion
-    const noJumpTerminals: number[] = [];
-    const jumpTerminals: number[] = [];
-
-    for (let i = 0; i < 5000; i++) {
-      const noJump = runPath(
-        { ...baseParams, jumpDiffusionEnabled: false },
-        false,
-      );
-      noJumpTerminals.push(noJump.path[noJump.path.length - 1]);
-
-      const jump = runPath(
-        {
-          ...baseParams,
-          jumpDiffusionEnabled: true,
-          jumpIntensity: 0.15, // 1.5 crashes per 10 years
-          jumpMean: -0.25,
-          jumpVol: 0.05,
-        },
-        false,
-      );
-      jumpTerminals.push(jump.path[jump.path.length - 1]);
+    // Use the same diffusion draws for both plans. The last row contains
+    // terminal wealth for every path, in the production sampler's year-major order.
+    function terminalMedian(jumpDiffusionEnabled: boolean) {
+      const { buffers, count } = collectMonteCarloSamples({
+        ...baseParams,
+        jumpDiffusionEnabled,
+        jumpIntensity: 0.15,
+        jumpMean: -0.25,
+        jumpVol: 0.05,
+      }, 5000, 133742);
+      return selectMedian(buffers.path.slice(-count));
     }
-
-    const noJumpMedian = [...noJumpTerminals].sort((a, b) => a - b)[
-      Math.floor(noJumpTerminals.length / 2)
-    ];
-    const jumpMedian = [...jumpTerminals].sort((a, b) => a - b)[
-      Math.floor(jumpTerminals.length / 2)
-    ];
+    const noJumpMedian = terminalMedian(false);
+    const jumpMedian = terminalMedian(true);
 
     // Jump diffusion should produce lower median due to crash injections
     expect(jumpMedian).toBeLessThan(noJumpMedian);
