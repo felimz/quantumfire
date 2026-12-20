@@ -15,4 +15,10 @@ Match Node and pnpm to `.node-version` and the `packageManager` field of `packag
 
 Run the smallest relevant regression first. The project checks are `pnpm run typecheck`, `pnpm run lint`, `pnpm run test`, `pnpm exec playwright test` and `pnpm run build`. Use the applicable set for the change. The default Playwright config starts its own dev server on port 3000. A browser pass against that server establishes development behavior. Check the built output separately when delivering a preview.
 
-Keep profiles, comparisons and scratch material private. Check `git check-ignore .workspace/probe` before using `.workspace/`. If it is tracked or unignored, use a private directory outside the checkout. Keep public documentation, test inputs and runtime dependencies in the project. Do not put personal plan data in fixtures or shareable links.
+## Workspace housekeeping
+
+Check `git check-ignore .workspace/probe` before using `.workspace/`. If it is tracked or unignored, use a private directory outside the checkout. Keep public documentation, test inputs and runtime dependencies in the project. Keep personal plan data out of fixtures and shareable links.
+
+- Keep the active toolchain in `.workspace/tools/`, verified recovery copies in `.workspace/backups/` and final evidence in `.workspace/evidence/{model,performance,verification}/`. Retain the inputs, assumptions and identifiers needed to interpret or reproduce a result.
+- Use a unique `.workspace/tmp/<task>/` for experiments. Reuse the project install when possible. Keep temporary dependencies, builds, browser profiles, traces, screenshots and logs there.
+- Before finishing, verify retained files and remove only scratch files and worktrees created by the task. Check resolved paths and avoid following junctions or symlinks. Preserve concurrent work, unique data and evidence needed for unresolved failures. Report any leftovers and why they remain.
