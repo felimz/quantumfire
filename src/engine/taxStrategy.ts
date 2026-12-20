@@ -1,11 +1,11 @@
 import type {SimulationParams} from "../types";
 import {collectMonteCarloSamples,validateMonteCarloSamples} from "./monteCarloSamples";
 import {ANNUAL_MATERIALITY,TAX_STRATEGY_CASES,taxStrategyScenarios,taxStrategyActivity,annualOutcomeChange,assertValidTaxStrategy,type TaxStrategyComparison,type TaxStrategyRow} from "./taxStrategyContract";
-import {parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../utils/scenario";
-import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../utils/buildIdentity";
+import {parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../plan/scenario";
+import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../plan/buildIdentity";
 import {RNG_VERSION} from "./rng";
 import {successInterval,pairedSuccessDifference} from "./statistics";
-import {freezeScenario} from "../utils/accountHistory";
+import {freezeScenario} from "../plan/accountHistory";
 
 const mean=(a:Float64Array)=>{let sum=0;for(const v of a)sum+=v;return sum/a.length;};
 /** Fixed, paired annual policy checks. Retain the reference and one current batch. */

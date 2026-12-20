@@ -1,12 +1,12 @@
 import type {SimulationParams} from "../types";
 import {collectMonteCarloSamples,validateMonteCarloSamples,type MonteCarloSamples} from "./monteCarloSamples";
 import {marketRobustnessScenarios,MARKET_ROBUSTNESS_CASES,assertValidMarketRobustness,type MarketRobustnessComparison} from "./marketRobustnessContract";
-import {parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../utils/scenario";
-import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../utils/buildIdentity";
+import {parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../plan/scenario";
+import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../plan/buildIdentity";
 import {RNG_VERSION} from "./rng";
 import {pairedSuccessDifference,successInterval} from "./statistics";
 import {PLANNING_MARKET_MODEL} from "./planningModel";
-import {freezeScenario} from "../utils/accountHistory";
+import {freezeScenario} from "../plan/accountHistory";
 
 const average=(values:Float64Array):number=>{let sum=0;for(const v of values)sum+=v;return sum/values.length;};
 function summarize(samples:MonteCarloSamples) {

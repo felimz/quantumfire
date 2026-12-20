@@ -1,10 +1,10 @@
 import type {SimulationParams} from "../types";
-import {assertValidRun,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../utils/scenario";
+import {assertValidRun,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../plan/scenario";
 import {RNG_VERSION} from "./rng";
 import {sampleMortalityWeightedSuccess} from "./outcomeSampling";
 import {SURVIVAL_REFERENCE_ID,supportsSurvivalReference} from "./mortality";
 import type {HeatmapCell,HeatmapMetadata} from "./workerProtocol";
-import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact,assertCurrentBuild,assertExecutionArtifact} from "../utils/buildIdentity";
+import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact,assertCurrentBuild,assertExecutionArtifact} from "../plan/buildIdentity";
 
 export const HEATMAP_BONDS=[0,0.1,0.2,0.3,0.4,0.6,0.8] as const;
 export const HEATMAP_WITHDRAWAL_RATES=[0.025,0.03,0.035,0.04,0.045,0.05,0.055] as const;

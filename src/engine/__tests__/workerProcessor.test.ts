@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import * as monteCarlo from "../monteCarlo";
 import * as heatmap from "../heatmap";
-import { DEFAULT_PARAMS } from "../../constants";
-import { parameterHash } from "../../utils/scenario";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
+import { parameterHash } from "../../plan/scenario";
 import { processWorkerRequest } from "../workerProcessor";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 const request = { type: "simulate", buildIdentity:BUILD_IDENTITY, requestId: 1, parameterHash: parameterHash(DEFAULT_PARAMS, 10), params: DEFAULT_PARAMS, numSimulations: 10, seed: 42 };
 describe("worker protocol", () => {
   it("rejects another app build before running any simulation or heatmap",()=>{

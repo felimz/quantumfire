@@ -5,10 +5,10 @@ import type {WorkerResponse} from "./workerProtocol";
 import {processWorkerRequest,validateWorkerRequest} from "./workerProcessor";
 import {aggregateMonteCarloSamples} from "./monteCarlo";
 import {mergeMonteCarloSamples,validateMonteCarloSamples} from "./monteCarloSamples";
-import {assertCurrentBuild,executionArtifact} from "../utils/buildIdentity";
-import {estimateRunBytes,MAX_RUN_BYTES} from "../utils/scenario";
+import {assertCurrentBuild,executionArtifact} from "../plan/buildIdentity";
+import {estimateRunBytes,MAX_RUN_BYTES} from "../plan/scenario";
 import {heatmapScenario,assertHeatmapResult,paretoFrontierFlags} from "./heatmap";
-import {assertValidRun} from "../utils/scenario";
+import {assertValidRun} from "../plan/scenario";
 
 export function parallelRunBytes(params:Parameters<typeof estimateRunBytes>[0],count:number,workers=2):number {
   // Parent merged arrays plus transferred shards and outcome auxiliaries,

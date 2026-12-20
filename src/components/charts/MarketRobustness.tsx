@@ -4,8 +4,8 @@ import {useSimulationStore} from "../../store/useSimulationStore";
 import {createWorkerJobController,type JobWorker} from "../../store/workerJobController";
 import type {MarketRobustnessRequest,WorkerResponse} from "../../engine/workerProtocol";
 import {MARKET_ROBUSTNESS_PATHS,MARKET_ROBUSTNESS_CASES,assertValidMarketRobustness,assertMarketRobustnessComparison,type MarketRobustnessComparison} from "../../engine/marketRobustnessContract";
-import {parameterHash} from "../../utils/scenario";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
+import {parameterHash} from "../../plan/scenario";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 import {PLANNING_MARKET_MODEL} from "../../engine/planningModel";
 import {formatCurrency} from "../../utils/format";
 

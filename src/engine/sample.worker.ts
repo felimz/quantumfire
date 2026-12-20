@@ -1,7 +1,7 @@
 import type {ChildRequest,ChildResponse} from "./childProtocol";
 import {collectMonteCarloSamples,sampleTransferBuffers} from "./monteCarloSamples";
-import {assertValidRun,parameterHash} from "../utils/scenario";
-import {assertCurrentBuild,BUILD_IDENTITY} from "../utils/buildIdentity";
+import {assertValidRun,parameterHash} from "../plan/scenario";
+import {assertCurrentBuild,BUILD_IDENTITY} from "../plan/buildIdentity";
 import {processWorkerRequest} from "./workerProcessor";
 self.onmessage=(event:MessageEvent<ChildRequest>)=>{
   const input=event.data;

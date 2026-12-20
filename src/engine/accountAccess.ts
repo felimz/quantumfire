@@ -5,7 +5,7 @@ import { RothAccessTracker, type RothDistributionQuote } from "./rothAccess";
 import { HsaAccessTracker, type HsaDistributionQuote } from "./hsaAccess";
 import { quoteDeferredDistribution } from "./deferredAccess";
 import { annualAccessAge, annualDistributionDate } from "./accountCalendar";
-import { freezeScenario } from "../utils/accountHistory";
+import { freezeScenario } from "../plan/accountHistory";
 
 export interface AccountFundingQuote {
   roth?: Readonly<RothDistributionQuote>;

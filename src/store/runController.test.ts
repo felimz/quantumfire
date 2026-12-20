@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_PARAMS } from "../constants";
+import { DEFAULT_PARAMS } from "../plan/defaults";
 import type { MonteCarloResult } from "../types";
 import type { SimulateRequest } from "../engine/workerProtocol";
 import { createRunController, type RunWorker } from "./runController";

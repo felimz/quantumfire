@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { createPathRunner } from "../simulation";
 import { runMonteCarlo, regenerateSelectedPath } from "../monteCarlo";
 import { runMarketReplay, rollingMarketTapes, sampleMovingBlockTape } from "../replay";

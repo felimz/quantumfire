@@ -1,5 +1,5 @@
 import type { SimulationParams } from "../types";
-import { DEFAULT_ACCOUNT_HISTORY } from "../utils/accountHistory";
+import { DEFAULT_ACCOUNT_HISTORY } from "../plan/accountHistory";
 export const AVERAGE_AMERICAN_PARAMS: Partial<SimulationParams> = {
   accountHistory:DEFAULT_ACCOUNT_HISTORY,
   // Only fields that differ from DEFAULT_PARAMS for the "Average American" profile

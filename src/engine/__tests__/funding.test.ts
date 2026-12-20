@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import type { SimulationParams } from "../../types";
 import { runPath } from "../simulation";
 import { runMonteCarlo } from "../monteCarlo";

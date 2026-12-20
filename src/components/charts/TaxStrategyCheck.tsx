@@ -4,8 +4,8 @@ import {useSimulationStore} from "../../store/useSimulationStore";
 import {createWorkerJobController,type JobWorker} from "../../store/workerJobController";
 import type {TaxStrategyRequest,WorkerResponse} from "../../engine/workerProtocol";
 import {TAX_STRATEGY_PATHS,TAX_STRATEGY_CASES,taxStrategyPatch,assertValidTaxStrategy,assertTaxStrategyComparison,type TaxStrategyComparison,type TaxStrategyId} from "../../engine/taxStrategyContract";
-import {parameterHash} from "../../utils/scenario";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
+import {parameterHash} from "../../plan/scenario";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 import {formatCurrency} from "../../utils/format";
 
 const SEED=20261015;

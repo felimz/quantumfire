@@ -1,9 +1,9 @@
 import {describe,it,expect,vi,afterEach} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
-import {parameterHash} from "../../utils/scenario";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
+import {parameterHash} from "../../plan/scenario";
 import {processParallelWorkerRequest,simulationWorkerCount,parallelRunBytes} from "../parallelWorkerProcessor";
-import {MAX_RUN_BYTES} from "../../utils/scenario";
+import {MAX_RUN_BYTES} from "../../plan/scenario";
 import {processWorkerRequest} from "../workerProcessor";
 import {collectMonteCarloSamples} from "../monteCarloSamples";
 import type {ChildRequest,ChildResponse} from "../childProtocol";

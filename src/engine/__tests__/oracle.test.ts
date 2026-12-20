@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
 import { calculateTaxes, calculateTaxableSS } from "../taxEngine";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { SimulationParams } from "../../types";
 
 describe("Phase 0: Oracle Test Harness (Analytical Closed-Form Truths)", () => {

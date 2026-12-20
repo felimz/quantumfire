@@ -1,6 +1,6 @@
 import { bench, describe } from "vitest";
 import { runMonteCarlo } from "../src/engine/monteCarlo";
-import { DEFAULT_PARAMS } from "../src/constants";
+import { DEFAULT_PARAMS } from "../src/plan/defaults";
 import { runPath } from "../src/engine/simulation";
 import { gaussianRandom } from "../src/engine/math";
 

@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {createPathRunner} from "../simulation";
 import {calculateAnnualTax,emptyIncome,type AnnualTaxContext} from "../annualTax";
 import {Mulberry32Rng} from "../rng";

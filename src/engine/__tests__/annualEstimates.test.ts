@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {AnnualHoldings,AnnualTaxableHoldings} from "../annualHoldings";
 import {TwoAssetHoldings,TwoAssetTaxableAccount} from "../assetAllocation";
 import {prepareTradeDate} from "../tradeDate";
@@ -8,7 +8,7 @@ import {runPath} from "../simulation";
 import {runMonteCarlo} from "../monteCarlo";
 import {estimateCashFunding} from "../settlement";
 import {parseScenarioQuery,serializeScenarioQuery} from "../../utils/url";
-import {parameterHash,validateScenario} from "../../utils/scenario";
+import {parameterHash,validateScenario} from "../../plan/scenario";
 import {assertValidResult} from "../resultContract";
 import {suppliedIraHistory} from "./fixtures/accountHistory";
 

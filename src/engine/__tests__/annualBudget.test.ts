@@ -1,9 +1,9 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {runPath} from "../simulation";
 import {runMonteCarlo} from "../monteCarlo";
 import {parseScenarioQuery,serializeScenarioQuery} from "../../utils/url";
-import {validateScenario} from "../../utils/scenario";
+import {validateScenario} from "../../plan/scenario";
 
 const plan=()=>({...structuredClone(DEFAULT_PARAMS),currentAge:65,retirementAge:65,deathAge:67,
   taxable:0,deferred:0,roth:1000000,hsa:0,cashBuffer:0,salary:0,salaryGrowth:0,

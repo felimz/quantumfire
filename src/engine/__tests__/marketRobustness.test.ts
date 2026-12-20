@@ -1,12 +1,12 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import type {SimulationParams} from "../../types";
 import {runMarketRobustness} from "../marketRobustness";
 import {marketRobustnessScenarios,assertMarketRobustnessComparison,assertValidMarketRobustness} from "../marketRobustnessContract";
 import {runMonteCarlo} from "../monteCarlo";
 import {processWorkerRequest} from "../workerProcessor";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
-import {parameterHash} from "../../utils/scenario";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
+import {parameterHash} from "../../plan/scenario";
 
 const reference=():SimulationParams=>({...structuredClone(DEFAULT_PARAMS),currentAge:65,retirementAge:65,deathAge:95,
   taxable:0,deferred:0,roth:1000000,hsa:0,cashBuffer:0,salary:0,socialSecurityMonthly:0,pensionEnabled:false,

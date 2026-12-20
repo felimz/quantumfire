@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
-import {applyPlanningAssumptions} from "../../utils/planningAssumptions";
-import {DEFAULT_PARAMS} from "../../constants";
+import {applyPlanningAssumptions} from "../../plan/planningAssumptions";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import type {SimulationParams} from "../../types";
 import {TaxableLotTracker} from "../portfolio";
 import {TwoAssetTaxableAccount} from "../assetAllocation";
@@ -10,7 +10,7 @@ import {runMonteCarlo} from "../monteCarlo";
 import {assertValidResult} from "../resultContract";
 import {baselineProjectionRows,baselineProjectionCsv} from "../../utils/projectionExport";
 import {parseScenarioQuery,serializeScenarioQuery} from "../../utils/url";
-import {validateScenario} from "../../utils/scenario";
+import {validateScenario} from "../../plan/scenario";
 import {suppliedIraHistory} from "./fixtures/accountHistory";
 
 const base=():SimulationParams=>({...DEFAULT_PARAMS,currentAge:65,retirementAge:65,deathAge:66,

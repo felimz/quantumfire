@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyPlanningAssumptions } from "../planningAssumptions";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../defaults";
 import {
   annualAccessAge,
   annualDistributionDate,
@@ -8,7 +8,7 @@ import {
 } from "../../engine/accountCalendar";
 import { validateScenario, parameterHash } from "../scenario";
 import { freezeScenario, type AccountHistory } from "../accountHistory";
-import { parseScenarioQuery, serializeScenarioQuery } from "../url";
+import { parseScenarioQuery, serializeScenarioQuery } from "../../utils/url";
 
 const documented = (): AccountHistory => ({
   version: 1,

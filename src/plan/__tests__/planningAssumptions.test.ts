@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../defaults";
 import { applyPlanningAssumptions, currentPlanningYear } from "../planningAssumptions";
-import { parseScenarioQuery, serializeScenarioQuery } from "../url";
+import { parseScenarioQuery, serializeScenarioQuery } from "../../utils/url";
 import { TaxableLotTracker } from "../../engine/portfolio";
 import { prepareTradeDate } from "../../engine/tradeDate";
 

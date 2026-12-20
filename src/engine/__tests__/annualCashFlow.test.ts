@@ -7,7 +7,7 @@ import {fundAnnualCashFlow,PlanTaxEstimates} from "../annualCashFlow";
 import {calculateAnnualTax,emptyIncome,type AnnualTaxContext} from "../annualTax";
 import {createRng} from "../rng";
 import {AccountAccessState} from "../accountAccess";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {suppliedIraHistory} from "./fixtures/accountHistory";
 import {createPathRunner} from "../simulation";
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { suppliedIraHistory } from "./fixtures/accountHistory";
 const SUPPLIED_DEFAULTS={...DEFAULT_PARAMS,accountHistory:suppliedIraHistory()};
 

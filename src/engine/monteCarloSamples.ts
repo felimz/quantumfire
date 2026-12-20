@@ -5,8 +5,8 @@ import {TwoAssetTaxableAccount} from "./assetAllocation";
 import {openingTaxablePurchaseDate} from "./tradeDate";
 import {HealthEngine} from "./healthcare";
 import {type SpendingPolicy,GuytonKlingerSpending,VanguardDynamicSpending} from "./spending";
-import {assertValidRun,parameterHash} from "../utils/scenario";
-import {freezeScenario} from "../utils/accountHistory";
+import {assertValidRun,parameterHash} from "../plan/scenario";
+import {freezeScenario} from "../plan/accountHistory";
 import type {MarketTape} from "./marketTape";
 import {MAX_SAMPLE_WORKERS} from "./workerPool";
 

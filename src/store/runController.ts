@@ -1,10 +1,10 @@
 import type { SimulationParams, MonteCarloResult } from "../types";
 import type { SimulateRequest, SimulateResponse } from "../engine/workerProtocol";
-import { validateInteractiveRun, parameterHash } from "../utils/scenario";
-import { applyPlanningAssumptions } from "../utils/planningAssumptions";
+import { validateInteractiveRun, parameterHash } from "../plan/scenario";
+import { applyPlanningAssumptions } from "../plan/planningAssumptions";
 import { createWorkerJobController, type JobWorker } from "./workerJobController";
 import { assertValidResult } from "../engine/resultContract";
-import {BUILD_IDENTITY} from "../utils/buildIdentity";
+import {BUILD_IDENTITY} from "../plan/buildIdentity";
 
 export type RunWorker = JobWorker<SimulateRequest, SimulateResponse>;
 interface RunCallbacks {

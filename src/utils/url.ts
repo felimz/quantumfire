@@ -1,7 +1,7 @@
 import type { SimulationParams } from "../types";
-import { DEFAULT_PARAMS } from "../constants";
-import { SCENARIO_VERSION, validateScenario, type ValidationIssue } from "./scenario";
-import { applyPlanningAssumptions, PLANNING_DERIVED_FIELDS } from "./planningAssumptions";
+import { DEFAULT_PARAMS } from "../plan/defaults";
+import { SCENARIO_VERSION, validateScenario, type ValidationIssue } from "../plan/scenario";
+import { applyPlanningAssumptions, PLANNING_DERIVED_FIELDS } from "../plan/planningAssumptions";
 
 export interface ParsedScenario {
   params: SimulationParams;

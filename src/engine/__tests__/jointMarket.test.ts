@@ -1,8 +1,8 @@
 import {describe,it,expect} from "vitest";
 import {jointCorrelationFactor,correlateJointNormals,stationaryLogInflationMean} from "../jointMarket";
 import {Mulberry32Rng} from "../rng";
-import {DEFAULT_PARAMS} from "../../constants";
-import {validateScenario} from "../../utils/scenario";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
+import {validateScenario} from "../../plan/scenario";
 import {getSurvivalProbability,supportsSurvivalReference} from "../mortality";
 import {runMonteCarlo} from "../monteCarlo";
 

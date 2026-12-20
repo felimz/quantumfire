@@ -8,11 +8,11 @@
 
 import { SimulationParams } from "../types";
 import { Rng,PathRandomStreams } from "./rng";
-import { assertValidRun, MAX_SIMULATIONS, MAX_RUN_BYTES, estimateRunBytes } from "../utils/scenario";
+import { assertValidRun, MAX_SIMULATIONS, MAX_RUN_BYTES, estimateRunBytes } from "../plan/scenario";
 import { AnnualLedger,prepareAnnualPeriod, ACCOUNT_NAMES, MONEY_TOLERANCE, type AccountBalances, type AnnualLedgerRecord } from "./ledger";
 import { createTimeline,type AnnualPeriod } from "./timeline";
 import { prepareMarketTape, type MarketTape } from "./marketTape";
-import { freezeScenario } from "../utils/accountHistory";
+import { freezeScenario } from "../plan/accountHistory";
 import { AccountAccessState } from "./accountAccess";
 import { ssaBirthCohort } from "./accountCalendar";
 import {AnnualSocialSecurity} from "./socialSecurity";

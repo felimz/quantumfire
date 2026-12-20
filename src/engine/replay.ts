@@ -1,9 +1,9 @@
 import type { SimulationParams } from "../types";
-import { parameterHash,MODEL_VERSION,SCENARIO_VERSION } from "../utils/scenario";
+import { parameterHash,MODEL_VERSION,SCENARIO_VERSION } from "../plan/scenario";
 import { createPathRunner, type SimulationBuffers } from "./simulation";
 import { createRng,RNG_VERSION } from "./rng";
 import { prepareMarketTape, marketProvenance, type MarketTape } from "./marketTape";
-import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../utils/buildIdentity";
+import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../plan/buildIdentity";
 
 export interface ReplayOptions { careMode: "expectedCost" | "seeded"; seed: number }
 

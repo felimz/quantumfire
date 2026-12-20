@@ -1,4 +1,4 @@
-import type { AccountHistory } from "../../../utils/accountHistory";
+import type { AccountHistory } from "../../../plan/accountHistory";
 
 /** Explicit fixture facts, not defaults or a migration inferred from age/balance. */
 export const suppliedIraHistory = (): AccountHistory => ({

@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {runMonteCarlo} from "../monteCarlo";
 import {runHeatmap,heatmapScenario,heatmapSpendingValues,HEATMAP_BONDS,paretoFrontierFlags,assertHeatmapResult} from "../heatmap";
 import {sampleSuccesses,sampleMortalityWeightedSuccess} from "../outcomeSampling";

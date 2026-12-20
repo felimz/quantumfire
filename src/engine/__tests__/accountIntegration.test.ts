@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { runPath, createPathRunner } from "../simulation";
 import { runMonteCarlo } from "../monteCarlo";
-import type { AccountHistory } from "../../utils/accountHistory";
-import { freezeScenario } from "../../utils/accountHistory";
+import type { AccountHistory } from "../../plan/accountHistory";
+import { freezeScenario } from "../../plan/accountHistory";
 import { AccountAccessState } from "../accountAccess";
 import { AnnualLedger } from "../ledger";
 import { createTimeline } from "../timeline";

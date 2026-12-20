@@ -10,12 +10,12 @@ import { createPathRunner } from "./simulation";
 import { getSurvivalProbability, supportsSurvivalReference, SURVIVAL_REFERENCE_ID } from "./mortality";
 import { createSeed, Mulberry32Rng, pathSeedAt,RNG_VERSION } from "./rng";
 import {collectMonteCarloSamples,validateMonteCarloSamples,type MonteCarloSamples} from "./monteCarloSamples";
-import { assertValidRun, parameterHash, SCENARIO_VERSION,MODEL_VERSION } from "../utils/scenario";
+import { assertValidRun, parameterHash, SCENARIO_VERSION,MODEL_VERSION } from "../plan/scenario";
 import { assertValidResult } from "./resultContract";
 import { successInterval, distributionSummary } from "./statistics";
 import { prepareMarketTape, marketProvenance, type MarketTape } from "./marketTape";
-import { freezeScenario } from "../utils/accountHistory";
-import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../utils/buildIdentity";
+import { freezeScenario } from "../plan/accountHistory";
+import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../plan/buildIdentity";
 import {MONEY_TOLERANCE} from "./ledger";
 
 export interface MonteCarloProfile {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { SimulationParams } from "../../types";
 
 describe("Phase 0: Conservation-of-Money Ledger Invariant", () => {

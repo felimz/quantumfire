@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {runMonteCarlo} from "../../engine/monteCarlo";
 import {suppliedIraHistory} from "../../engine/__tests__/fixtures/accountHistory";
 import {retirementIncomeProjection,retirementIncomeCsv} from "../retirementIncome";

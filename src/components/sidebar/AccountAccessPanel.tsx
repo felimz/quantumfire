@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { SimulationParams } from "../../types";
-import type { AccountHistory } from "../../utils/accountHistory";
-import { validateScenario } from "../../utils/scenario";
+import type { AccountHistory } from "../../plan/accountHistory";
+import { validateScenario } from "../../plan/scenario";
 
 interface Props {
   params: SimulationParams;

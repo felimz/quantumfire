@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import type { SimulationParams, MonteCarloResult } from "../types";
 import { getParamsFromUrl, updateUrlWithParams } from "../utils/url";
-import { validateInteractiveRun, type ValidationIssue } from "../utils/scenario";
-import { DEFAULT_PARAMS } from "../constants";
+import { validateInteractiveRun, type ValidationIssue } from "../plan/scenario";
+import { DEFAULT_PARAMS, INTERACTIVE_SIMULATION_COUNTS } from "../plan/defaults";
 import { AVERAGE_AMERICAN_PARAMS } from "./demoProfile";
-import { freezeScenario } from "../utils/accountHistory";
-import { applyPlanningAssumptions } from "../utils/planningAssumptions";
+import { freezeScenario } from "../plan/accountHistory";
+import { applyPlanningAssumptions } from "../plan/planningAssumptions";
 
 export type RunStatus = "queued" | "running" | "ready" | "error" | "cancelled";
 export interface SimulationState {
@@ -50,7 +50,7 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
   migrationNotice: initial.migrationNotice,
   requestId: 0,
   isSimulating: !initial.issues.length,
-  numSimulations: 5_000,
+  numSimulations: INTERACTIVE_SIMULATION_COUNTS[0],
   isDemoMode: initial.isDemoMode,
   savedUserParams: initial.isDemoMode ? { ...DEFAULT_PARAMS } : null,
   retryToken: 0,

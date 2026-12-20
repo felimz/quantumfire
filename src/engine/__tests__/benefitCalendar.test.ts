@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { runPath } from "../simulation";
 import { fullRetirementAgeMonths, retiredWorkerFactor } from "../socialSecurity";
 import { getRMDDivisor, getRMDStartAge } from "../rmd";
-import { validateScenario } from "../../utils/scenario";
+import { validateScenario } from "../../plan/scenario";
 
 const BASE = {
   ...DEFAULT_PARAMS, currentAge: 73, retirementAge: 73, deathAge: 74,

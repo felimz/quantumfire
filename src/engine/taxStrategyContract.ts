@@ -1,6 +1,6 @@
 import type {SimulationParams} from "../types";
-import {assertValidRun,estimateRunBytes,MAX_RUN_BYTES,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../utils/scenario";
-import {assertCurrentBuild,assertExecutionArtifact,ASSUMPTION_SPEC_ID,type BuildIdentity} from "../utils/buildIdentity";
+import {assertValidRun,estimateRunBytes,MAX_RUN_BYTES,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../plan/scenario";
+import {assertCurrentBuild,assertExecutionArtifact,ASSUMPTION_SPEC_ID,type BuildIdentity} from "../plan/buildIdentity";
 import {successInterval,pairedSuccessDifference,type SuccessInterval,type PairedSuccessDifference} from "./statistics";
 import {RNG_VERSION} from "./rng";
 import {BRACKETS_INCOME} from "./taxEngine";

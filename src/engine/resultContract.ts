@@ -1,10 +1,10 @@
 import type { MonteCarloResult, DistributionSummary } from "../types";
-import { SCENARIO_VERSION,MODEL_VERSION,validateScenario,parameterHash } from "../utils/scenario";
+import { SCENARIO_VERSION,MODEL_VERSION,validateScenario,parameterHash } from "../plan/scenario";
 import { successInterval } from "./statistics";
 import { calculateAnnualTax } from "./annualTax";
 import {ACCOUNT_NAMES} from "./ledger";
 import {RNG_VERSION,pathSeedAt} from "./rng";
-import {assertCurrentBuild,assertExecutionArtifact,ASSUMPTION_SPEC_ID} from "../utils/buildIdentity";
+import {assertCurrentBuild,assertExecutionArtifact,ASSUMPTION_SPEC_ID} from "../plan/buildIdentity";
 
 /** Reject numerical failures at the engine boundary; formatting cannot turn them into zero. */
 export function assertValidResult(result: MonteCarloResult): void {

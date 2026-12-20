@@ -12,7 +12,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { useSimulationStore } from "../../store/useSimulationStore";
 import { formatCurrency } from "../../utils/format";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 
 import ResultsChart from "../charts/ResultsChart";
 import TaxTorpedoChart from "../charts/TaxTorpedoChart";

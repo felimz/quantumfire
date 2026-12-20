@@ -1,5 +1,5 @@
 import type {SimulationParams} from "../types";
-import {assertValidRun} from "../utils/scenario";
+import {assertValidRun} from "../plan/scenario";
 import {createPathRunner,getGlidepathEquityRatio,type PathResult} from "./simulation";
 import {Mulberry32Rng,pathSeedAt} from "./rng";
 import {TwoAssetTaxableAccount} from "./assetAllocation";

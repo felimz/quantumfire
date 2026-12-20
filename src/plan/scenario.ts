@@ -1,4 +1,4 @@
-import { DEFAULT_PARAMS, MAX_INTERACTIVE_SIMULATIONS } from "../constants";
+import { DEFAULT_PARAMS, MAX_INTERACTIVE_SIMULATIONS } from "./defaults";
 import type { SimulationParams } from "../types";
 import { validateAccountHistory } from "./accountHistory";
 import {prepareTradeDate} from "../engine/tradeDate";

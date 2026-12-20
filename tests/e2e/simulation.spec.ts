@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile,writeFile } from "node:fs/promises";
 import {createHash} from "node:crypto";
-import {DEFAULT_ACCOUNT_HISTORY} from "../../src/utils/accountHistory";
+import {DEFAULT_ACCOUNT_HISTORY} from "../../src/plan/accountHistory";
 
 import {baselineProjectionRows,BASELINE_COLUMNS} from "../../src/utils/projectionExport";
 

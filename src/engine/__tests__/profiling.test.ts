@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { runMonteCarlo, regenerateSelectedPath, type MonteCarloProfile } from "../monteCarlo";
 
 // The previous diagnostic retained obsolete flow arrays, averaged path cohorts,

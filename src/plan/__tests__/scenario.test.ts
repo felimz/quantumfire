@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../defaults";
 import { applyPlanningAssumptions, currentPlanningYear } from "../planningAssumptions";
 import { MAX_RUN_BYTES, SCENARIO_VERSION, assertValidRun, estimateRunBytes, parameterHash, validateRun, validateScenario } from "../scenario";
-import { parseScenarioQuery,serializeScenarioQuery } from "../url";
+import { parseScenarioQuery,serializeScenarioQuery } from "../../utils/url";
 import { createPathRunner, runPath } from "../../engine/simulation";
 
 describe("scenario boundary", () => {

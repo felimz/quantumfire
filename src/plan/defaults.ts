@@ -1,6 +1,6 @@
 import { SimulationParams } from "../types";
-import { DEFAULT_ACCOUNT_HISTORY } from "../utils/accountHistory";
-import { currentPlanningYear, OPENING_BROKERAGE_BASIS_RATIO } from "../utils/planningAssumptions";
+import { DEFAULT_ACCOUNT_HISTORY } from "./accountHistory";
+import { currentPlanningYear, OPENING_BROKERAGE_BASIS_RATIO } from "./planningAssumptions";
 
 export const DEFAULT_PARAMS: SimulationParams = {
   baseTaxYear: currentPlanningYear(),
@@ -144,7 +144,7 @@ export const DEFAULT_PARAMS: SimulationParams = {
 };
 
 export const INTERACTIVE_SIMULATION_COUNTS = [5_000, 10_000, 20_000, 40_000] as const;
-export const MAX_INTERACTIVE_SIMULATIONS = 40_000;
+export const MAX_INTERACTIVE_SIMULATIONS = INTERACTIVE_SIMULATION_COUNTS[INTERACTIVE_SIMULATION_COUNTS.length - 1];
 
 export const COLORS = {
   primary: "#176fa0",

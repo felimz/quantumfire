@@ -3,11 +3,11 @@ import { useSimulationStore } from "../../store/useSimulationStore";
 import { Play,Maximize2,Minimize2 } from "lucide-react";
 import {useChartFullscreen} from "./useChartFullscreen";
 import SimulationWorker from "../../engine/simulation.worker?worker";
-import { parameterHash, validateRun } from "../../utils/scenario";
+import { parameterHash, validateRun } from "../../plan/scenario";
 import { createWorkerJobController, type JobWorker } from "../../store/workerJobController";
 import type { HeatmapBatchRequest, HeatmapCell, HeatmapMetadata, WorkerResponse } from "../../engine/workerProtocol";
 import {HEATMAP_BONDS,heatmapSpendingValues,assertHeatmapResult} from "../../engine/heatmap";
-import {BUILD_IDENTITY} from "../../utils/buildIdentity";
+import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 import {supportsSurvivalReference} from "../../engine/mortality";
 import {formatCurrency} from "../../utils/format";
 

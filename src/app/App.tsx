@@ -5,7 +5,7 @@ import MainContent from "../components/layout/MainContent";
 import ThemeToggle from "../components/ui/ThemeToggle";
 import { useShallow } from "zustand/react/shallow";
 import { useSimulationStore } from "../store/useSimulationStore";
-import { INTERACTIVE_SIMULATION_COUNTS } from "../constants";
+import { INTERACTIVE_SIMULATION_COUNTS } from "../plan/defaults";
 
 const App: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);

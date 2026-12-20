@@ -4,7 +4,7 @@ export interface SimulationParams {
   calendarConvention: "fullTaxYearsAgeAttained";
   federalTaxVariant: "singleBasic2026" | "singleAge2026";
   accountAccessMode: "historyBased" | "legacyUnqualified";
-  accountHistory: import("../utils/accountHistory").AccountHistory;
+  accountHistory: import("../plan/accountHistory").AccountHistory;
   currentAge: number;
   retirementAge: number;
   deathAge: number;
@@ -189,7 +189,7 @@ export interface MonteCarloResult {
     modelVersion: string;
     calibrationVersion: string;
     simulationsRun: number;
-    build: Readonly<import("../utils/buildIdentity").BuildIdentity>;
+    build: Readonly<import("../plan/buildIdentity").BuildIdentity>;
     executionArtifact: string | null;
     rngVersion: string;
     seed: number;

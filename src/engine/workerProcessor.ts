@@ -1,8 +1,8 @@
 import { runMonteCarlo } from "./monteCarlo";
-import { assertValidRun, parameterHash } from "../utils/scenario";
+import { assertValidRun, parameterHash } from "../plan/scenario";
 import type { WorkerRequest, WorkerResponse } from "./workerProtocol";
 import {runHeatmap} from "./heatmap";
-import {assertCurrentBuild} from "../utils/buildIdentity";
+import {assertCurrentBuild} from "../plan/buildIdentity";
 import {runMarketRobustness} from "./marketRobustness";
 import {assertValidMarketRobustness} from "./marketRobustnessContract";
 import {runTaxStrategyCheck} from "./taxStrategy";

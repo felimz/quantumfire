@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { runPath } from "../simulation";
 
 describe("Strict Sequential Waterfall Override", () => {

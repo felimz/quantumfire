@@ -68,7 +68,7 @@ export function buildIdentityIntegration({root=process.cwd(),context,executionAr
       cssCodeSplit:configuration.build.cssCodeSplit,assetsDir:configuration.build.assetsDir,executionArtifact}});
   const current=()=>snapshot ??=createBuildSnapshot(root,options());
   const normalized=file=>file.split(path.sep).join("/");
-  const binding=normalized(path.join(root,"src/utils/buildIdentity.ts"));
+  const binding=normalized(path.join(root,"src/plan/buildIdentity.ts"));
   const isInput=file=>isBuildInputPath(normalized(path.relative(root,file)));
   const invalidate=server=>{snapshot=undefined;server.moduleGraph.invalidateAll();server.ws.send({type:"full-reload"});};
   const plugin=({worker=false}={})=>({

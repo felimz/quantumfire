@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_PARAMS} from "../../constants";
+import {DEFAULT_PARAMS} from "../../plan/defaults";
 import {estimateSocialSecurityPIA,AnnualSocialSecurity} from "../socialSecurity";
 import {runPath,createPathRunner} from "../simulation";
 import {baselineProjectionRows} from "../../utils/projectionExport";

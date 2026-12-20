@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { runMonteCarlo } from "../monteCarlo";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { suppliedIraHistory } from "./fixtures/accountHistory";
 
 const FIXED_SEED = 133742;

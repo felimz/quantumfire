@@ -1,9 +1,9 @@
 import type {SimulationParams} from "../types";
-import {assertValidRun,estimateRunBytes,MAX_RUN_BYTES,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../utils/scenario";
-import {assertCurrentBuild,assertExecutionArtifact,type BuildIdentity} from "../utils/buildIdentity";
+import {assertValidRun,estimateRunBytes,MAX_RUN_BYTES,parameterHash,MODEL_VERSION,SCENARIO_VERSION} from "../plan/scenario";
+import {assertCurrentBuild,assertExecutionArtifact,type BuildIdentity} from "../plan/buildIdentity";
 import {pairedSuccessDifference,successInterval,type PairedSuccessDifference,type SuccessInterval} from "./statistics";
 import {RNG_VERSION} from "./rng";
-import {ASSUMPTION_SPEC_ID} from "../utils/buildIdentity";
+import {ASSUMPTION_SPEC_ID} from "../plan/buildIdentity";
 import {PLANNING_MARKET_MODEL} from "./planningModel";
 
 export const MARKET_ROBUSTNESS_PATHS=2000;

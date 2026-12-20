@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { runMonteCarlo, regenerateSelectedPath } from "../monteCarlo";
 import { distributionSummary } from "../statistics";
 import { assertValidResult } from "../resultContract";

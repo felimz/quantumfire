@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { runMonteCarlo } from "../monteCarlo";
 import { runPath } from "../simulation";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 import { SimulationParams } from "../../types";
 import { suppliedIraHistory } from "./fixtures/accountHistory";
 
