@@ -59,6 +59,8 @@ test("automatic tax planning is the default and a detailed check persists across
   await expect(page.getByTestId("tax-planning-mode")).toContainText("Detailed annual");
 });
 
+const taxPlanUrl = "/?v=16&withdrawalStrategy=amount&retirementAnnualSpending=60000&bondAllocation=0.4&glidepathEnabled=false&currentAge=65&retirementAge=65&deathAge=95&salary=0&contribution401k=0&contributionRoth=0&contributionBrokerage=0&contributionHSA=0&companyMatchRate=0&companyDiscretionaryRate=0&meanReturn=0.07&volatility=0.18&annualFundFee=0.0025&taxableEquityYield=0.015&taxableBondYield=0.04&healthcareEnabled=false&ltcShockEnabled=false";
+
 test("annual tax policies, fund costs and explicit application survive native worker cancellation, export and reload",async({page},testInfo)=>{
   await page.addInitScript(()=>{
     const NativeWorker=window.Worker;
@@ -69,7 +71,7 @@ test("annual tax policies, fund costs and explicit application survive native wo
     };
   });
   await page.setViewportSize({width:1600,height:1300});
-  await page.goto("/?v=16&withdrawalStrategy=amount&retirementAnnualSpending=60000&bondAllocation=0.4&glidepathEnabled=false&currentAge=65&retirementAge=65&deathAge=95&salary=0&contribution401k=0&contributionRoth=0&contributionBrokerage=0&contributionHSA=0&companyMatchRate=0&companyDiscretionaryRate=0&meanReturn=0.07&volatility=0.18&annualFundFee=0.0025&taxableEquityYield=0.015&taxableBondYield=0.04&healthcareEnabled=false&ltcShockEnabled=false");
+  await page.goto(taxPlanUrl);
   await expect(page.locator("main")).toHaveAttribute("data-run-status","ready",{timeout:15000});
   await page.getByRole("tab",{name:"Market",exact:true}).click();
   await expect(page.getByLabel("Annual Fund Costs",{exact:true})).toHaveValue("0.25");
@@ -102,15 +104,26 @@ test("annual tax policies, fund costs and explicit application survive native wo
   await expect(page.locator("main")).toHaveAttribute("data-run-status","ready",{timeout:15000});
   search=new URL(page.url()).searchParams;expect(search.get("taxAwareBracketCap")).toBe("50400");expect(search.get("rothConversionEnabled")).toBe("false");
   await page.getByRole("tab",{name:"Market",exact:true}).click();
+  await expect(page.getByLabel("Annual Fund Costs",{exact:true})).toHaveValue("0.25");
+});
+
+test("fund edits and tab switches invalidate a running tax comparison", async ({ page }) => {
+  await page.setViewportSize({width:1600,height:1300});
+  await page.goto(taxPlanUrl + "&taxAwareBracketFill=true&taxAwareBracketCap=50400&rothConversionEnabled=false");
+  await expect(page.locator("main")).toHaveAttribute("data-run-status","ready",{timeout:15000});
+  await page.getByRole("tab",{name:"Market",exact:true}).click();
+  const table=page.getByTestId("tax-strategy-results");
   const costs=page.getByLabel("Annual Fund Costs",{exact:true});await expect(costs).toHaveValue("0.25");
   await page.getByRole("button",{name:"Stress Testing",exact:true}).click();
   await page.getByRole("tab",{name:"Taxes & costs",exact:true}).click();
   await page.getByRole("button",{name:"Compare tax strategies",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Cancel tax check",exact:true})).toBeVisible();
   await costs.fill("0.5");await costs.press("Enter");
   await expect(table).toHaveCount(0);
   await expect(page.locator("main")).toHaveAttribute("data-run-status","ready",{timeout:15000});
   expect(new URL(page.url()).searchParams.get("annualFundFee")).toBe("0.005");
   await page.getByRole("button",{name:"Compare tax strategies",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Cancel tax check",exact:true})).toBeVisible();
   await page.getByRole("tab",{name:"Market conditions",exact:true}).click();
   await expect(page.getByRole("button",{name:"Run market check",exact:true})).toBeVisible();
   await page.getByRole("tab",{name:"Taxes & costs",exact:true}).click();await expect(table).toHaveCount(0);

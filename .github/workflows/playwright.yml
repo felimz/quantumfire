@@ -6,6 +6,10 @@ on:
     branches: [ main, master ]
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
@@ -17,12 +21,12 @@ jobs:
       run: corepack enable pnpm
     - name: Install dependencies
       run: pnpm install --frozen-lockfile
-    - name: Install Playwright Browsers
-      run: pnpm exec playwright install --with-deps
+    - name: Install Playwright browser
+      run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
     - name: Verify diagnostic size controls
       run: node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs
     - name: Run Playwright tests
-      run: pnpm exec playwright test --reporter=line,html,json
+      run: pnpm exec playwright test --project=${{ matrix.browser }} --reporter=line,html,json
       env:
         PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/ci-results.json
         PLAYWRIGHT_HTML_OPEN: never

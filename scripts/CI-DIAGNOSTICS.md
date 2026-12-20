@@ -2,8 +2,12 @@
 
 Both workflows pin `ubuntu-24.04` because Playwright 1.58.2 cannot install
 browser dependencies on Ubuntu 26.04. They do not save pnpm
-caches or upload artifacts. Tests, retries, thresholds and timeouts are unchanged.
-Line, HTML and JSON reporters run together. On failure, the report packager keeps
+caches or upload artifacts. CI Validation runs the audit, static checks, unit
+tests, diagnostic controls and production build. Playwright Tests runs one job
+per browser. Each job has a 15-minute limit and runs with retries disabled.
+
+Each browser job runs line, HTML and JSON reporters together. Recover diagnostics
+from the affected browser's job log. On failure, the report packager keeps
 its existing 64 MiB envelope and overflow behavior: oversized optional rich
 attachments are listed by hash, essential records remain, and budget overflow
 keeps the job red. Complete assertion stacks remain in the original test log.

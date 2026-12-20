@@ -38,21 +38,8 @@ jobs:
       - name: Unit Tests
         run: pnpm run test
 
-      - name: Install Playwright Browsers
-        run: pnpm exec playwright install --with-deps
-
       - name: Verify diagnostic controls
         run: node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs
 
-      - name: E2E Playwright Tests
-        run: pnpm exec playwright test --reporter=line,html,json
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/ci-results.json
-          PLAYWRIGHT_HTML_OPEN: never
-
       - name: Build
         run: pnpm run build
-
-      - name: Retain recoverable diagnostics in job logs
-        if: ${{ !cancelled() }}
-        run: node scripts/ci-report-log.mjs emit
