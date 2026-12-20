@@ -1,4 +1,6 @@
-import React, { useMemo, useState, useEffect } from "react";
+import { prepareWealthPlot } from "./wealthPlot";
+import { useWealthAxis } from "./useWealthAxis";
+import React, { useMemo, useState } from "react";
 import {
   ComposedChart,
   AreaChart,
@@ -10,46 +12,41 @@ import {
   Tooltip,
   ResponsiveContainer,
   ReferenceLine,
-  ReferenceArea,
 } from "recharts";
 import {
   Maximize2,
   Minimize2,
   Layers,
-  BarChart3,
+  LineChart,
   Activity,
   Eye,
   EyeOff,
-  TrendingUp,
 } from "lucide-react";
-import { YearResult } from "../../types";
-import { COLORS } from "../../constants";
+import { YearResult, SelectedPathDetails } from "../../types";
 import { formatCurrency } from "../../utils/format";
 import CustomTooltip from "./CustomTooltip";
+import {CHART_PALETTE} from "./chartPalette";
+import {useChartFullscreen} from "./useChartFullscreen";
 
 /**
  * Core Visualization Engine for the Monte Carlo Simulation.
  *
  * Features:
- * - Exponential Fan Chart (5th to 95th percentiles) using SVG glow filters.
- * - Dynamic Y-Axis (Linear to Log scale shift for massive multi-decade compound growth).
+ * - Wealth range chart (10th to 90th percentiles) with a subtle percentile range.
+ * - Logarithmic Y-axis by default, with an optional linear view.
  * - "Path Dependency Scrubber": Allows users to natively interact with the fan chart,
- *   tracing the exact longitudinal sequence of returns (crashes, drawdowns) for
- *   any specific percentile outcome (1st through 99th).
+ *   displaying one actual wealth path at a selected terminal order rank.
  */
+const axisCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1,
+});
+const formatAxisCurrency = (value: number) => axisCurrency.format(value).replace("K", "k");
+
 interface ResultsChartProps {
   data: YearResult[];
   retirementAge: number;
   percentilePaths?: Record<number, number[]>;
-  percentileDetails?: Record<
-    number,
-    {
-      crashes: number;
-      maxDrawdown: number;
-      avgInflation: number;
-      depletionAge: number | null;
-    }
-  >;
+  percentileDetails?: Record<number, SelectedPathDetails>;
 }
 
 const ResultsChart: React.FC<ResultsChartProps> = ({
@@ -58,236 +55,144 @@ const ResultsChart: React.FC<ResultsChartProps> = ({
   percentilePaths,
   percentileDetails,
 }) => {
-  const [isMaximized, setIsMaximized] = useState(false);
+  const chartId = React.useId().replace(/:/g, "");
+  const {frameRef,isMaximized,toggleFullscreen}=useChartFullscreen();
+  const [narrowPlot,setNarrowPlot]=useState(false);
+  const handlePlotResize=React.useCallback((width:number)=>setNarrowPlot(width<520),[]);
   const [viewMode, setViewMode] = useState<"netWorth" | "breakdown">(
     "netWorth",
   );
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPercentile, setScrubPercentile] = useState(50);
   const [isBandsVisible, setIsBandsVisible] = useState(true);
-  const [isLogScale, setIsLogScale] = useState(false);
-  const userOverrodeLogScale = React.useRef(false);
-
-  // Auto-enable log scale on mount if the data is massive
-  useEffect(() => {
-    if (data.length > 0 && !userOverrodeLogScale.current) {
-      const maxVal = Math.max(
-        ...data.map((d) => Math.max(d.p90, d.deterministic)),
-      );
-      if (maxVal > 30_000_000) {
-        setIsLogScale(true);
-      } else {
-        setIsLogScale(false);
-      }
-    }
-  }, [data]);
-
-  // Close on Escape
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsMaximized(false);
-    };
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, []);
-
-  // Sanitize Data
-  const sanitizedData = useMemo(() => {
-    const LOG_FLOOR = isLogScale ? 10000 : -10000000;
-
-    return data.map((d, i) => {
-      const newItem = {
-        ...d,
-      } as YearResult & {
-        scrubPath?: number;
-        rangeOuter?: [number, number];
-        rangeInner?: [number, number];
-      };
-
-      if (isScrubbing && percentilePaths && percentilePaths[scrubPercentile]) {
-        const scrubVal = percentilePaths[scrubPercentile][i] ?? 0;
-        newItem.scrubPath = Math.max(scrubVal, LOG_FLOOR);
-      }
-
-      newItem.p10 = Math.max(d.p10, LOG_FLOOR);
-      newItem.median = Math.max(d.median, LOG_FLOOR);
-      newItem.p90 = Math.max(d.p90, LOG_FLOOR);
-      newItem.deterministic = Math.max(d.deterministic, LOG_FLOOR);
-      newItem.p5 = Math.max(d.p5, LOG_FLOOR);
-      newItem.p25 = Math.max(d.p25, LOG_FLOOR);
-      newItem.p75 = Math.max(d.p75, LOG_FLOOR);
-      newItem.p95 = Math.max(d.p95, LOG_FLOOR);
-
-      newItem.rangeOuter = [
-        Math.max(d.p5, LOG_FLOOR),
-        Math.max(d.p95, LOG_FLOOR),
-      ];
-      newItem.rangeInner = [
-        Math.max(d.p25, LOG_FLOOR),
-        Math.max(d.p75, LOG_FLOOR),
-      ];
-
-      newItem.detTaxable = Math.max(d.detTaxable, 0);
-      newItem.detDeferred = Math.max(d.detDeferred, 0);
-      newItem.detRoth = Math.max(d.detRoth, 0);
-
-      return newItem;
-    });
-  }, [data, isScrubbing, scrubPercentile, percentilePaths, isLogScale]);
-
-  const [yAxisMax, setYAxisMax] = useState<number | "auto">("auto");
-  const previousViewModeRef = React.useRef(viewMode);
-  const previousScaleRef = React.useRef(isLogScale);
-  const previousBandsRef = React.useRef(isBandsVisible);
-
-  // Debounced/cushioned Y-Axis auto-scalling to prevent jittering during slider tweaks
-  useEffect(() => {
-    if (sanitizedData.length === 0) return;
-
-    let forceSnap = false;
-    // Reset snap instantly if user completely changes view paradigm
-    if (
-      previousViewModeRef.current !== viewMode ||
-      previousScaleRef.current !== isLogScale ||
-      previousBandsRef.current !== isBandsVisible
-    ) {
-      forceSnap = true;
-      previousViewModeRef.current = viewMode;
-      previousScaleRef.current = isLogScale;
-      previousBandsRef.current = isBandsVisible;
-    }
-
-    let currentMax = 0;
-    for (let i = 0; i < sanitizedData.length; i++) {
-      const d = sanitizedData[i];
-      if (viewMode === "netWorth") {
-        if (isBandsVisible && d.rangeOuter && d.rangeOuter[1] > currentMax)
-          currentMax = d.rangeOuter[1];
-        else if (!isBandsVisible && d.median > currentMax)
-          currentMax = d.median;
-
-        if (d.deterministic > currentMax) currentMax = d.deterministic;
-        if (d.scrubPath && d.scrubPath > currentMax) currentMax = d.scrubPath;
-      } else {
-        const total =
-          d.detTaxable + d.detDeferred + d.detRoth + (d.detHsa || 0);
-        if (total > currentMax) currentMax = total;
-      }
-    }
-
-    if (currentMax < 10) {
-      setYAxisMax("auto");
-      return;
-    }
-
-    const paddedMax = currentMax * 1.1; // 10% breathing room over the highest peak
-
-    setYAxisMax((prev) => {
-      if (forceSnap || prev === "auto") return paddedMax;
-
-      // Only force an axis rescale if the new point breaches the ceiling,
-      // or massively drops underneath it (to prevent scaling locking way too high if parameters shrink hugely)
-      if (paddedMax > prev || paddedMax < prev * 0.6) {
-        return paddedMax;
-      }
-      return prev;
-    });
-  }, [sanitizedData, viewMode, isLogScale, isBandsVisible]);
+  const [requestedLogScale, setIsLogScale] = useState(true);
+  const plot = useMemo(() => prepareWealthPlot({
+    data, retirementAge, percentilePaths, isScrubbing, scrubPercentile,
+    isBandsVisible, requestedLogScale, narrowPlot,
+  }), [data, retirementAge, percentilePaths, isScrubbing, scrubPercentile,
+    isBandsVisible, requestedLogScale, narrowPlot]);
+  const { sanitizedData, logAllowed, isLogScale, logMinimum,
+    hasBelowLogFloor, ageTicks, retirementLabel } = plot;
+  const { logTicks, logMaximum } = useWealthAxis(plot, viewMode, isBandsVisible);
 
   return (
     <div
+      data-testid="results-chart"
+      ref={frameRef}
+      role={isMaximized?"dialog":"region"}
+      aria-modal={isMaximized||undefined}
+      aria-labelledby={`${chartId}-title`}
+      aria-describedby={`${chartId}-description`}
+      data-scrubbing={isScrubbing && viewMode === "netWorth"}
+      data-y-scale={viewMode==="netWorth" && isLogScale ? "log" : "linear"}
       className={`
-        transition-all duration-300 ease-in-out flex flex-col
+        results-chart flex flex-col
         ${
           isMaximized
             ? "fixed inset-0 z-50 bg-slate-950 p-6 md:p-10"
-            : "h-[400px] lg:h-[500px] w-full bg-slate-900 p-4 rounded-xl border border-slate-800 shadow-lg relative"
+            : "h-[400px] lg:h-[500px] w-full bg-slate-900 p-4 rounded-xl border border-slate-800 shadow-none relative"
         }
       `}
     >
-      <div className="flex justify-between items-start mb-4 px-2 shrink-0">
-        <div>
+      <p id={`${chartId}-description`} className="sr-only">
+        {viewMode === "netWorth"
+          ? `Wealth in today's dollars by age.${isBandsVisible ? " The shaded range shows the 10th to 90th percentile in each year." : ""}`
+          : "Baseline account balances in today's dollars by age, stacked by account."}
+        {" "}Use the arrow keys on the plot to inspect annual values.
+      </p>
+      <div className="chart-toolbar">
+        <div className="chart-heading">
           <h3
-            className={`font-bold text-white ${isMaximized ? "text-2xl" : "text-lg"}`}
+            id={`${chartId}-title`}
+            className={`font-bold text-ink ${isMaximized ? "text-2xl" : "text-lg"}`}
           >
             {viewMode === "netWorth"
-              ? "Projected Net Worth"
-              : "Baseline Account Breakdown"}
+              ? "Projected net worth"
+              : "Baseline account balances"}
           </h3>
-          <p className="text-xs text-slate-500 flex items-center gap-2 mt-1">
-            Inflation Adjusted (Real Dollars)
-            {viewMode === "netWorth" && isLogScale && (
-              <span className="text-indigo-400 font-mono text-[10px] bg-indigo-500/10 px-1 rounded border border-indigo-500/20">
+          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-1">
+            <span>Today’s dollars</span>
+              <span
+                data-testid="chart-scale-badge"
+                className={`shrink-0 whitespace-nowrap text-indigo-400 font-mono text-[10px] bg-indigo-500/10 px-1 rounded border border-indigo-500/20 ${viewMode === "netWorth" && isLogScale ? "" : "invisible"}`}
+                title={`Logarithmic Y-axis from ${formatCurrency(logMinimum)}${hasBelowLogFloor ? "; lower values are clipped, and tooltips show actual wealth" : ""}`}
+                tabIndex={viewMode === "netWorth" && isLogScale ? 0 : -1}
+              >
                 LOG SCALE
               </span>
-            )}
           </p>
         </div>
 
-        <div className="flex items-center gap-3 md:gap-4">
+        <div className="chart-controls" data-testid="chart-controls">
           {/* View Toggle */}
           <div
             className="flex bg-slate-800 rounded-lg p-1"
-            role="tablist"
+            role="group"
             aria-label="Chart view"
           >
             <button
               onClick={() => setViewMode("netWorth")}
-              className={`p-1.5 rounded-md transition-all ${viewMode === "netWorth" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`}
+              className={`p-1.5 rounded-md transition-colors duration-100 ${viewMode === "netWorth" ? "bg-forest text-on-forest" : "text-slate-400 hover:text-ink"}`}
               title="Net Worth Projection"
-              role="tab"
-              aria-selected={viewMode === "netWorth"}
+              aria-pressed={viewMode === "netWorth"}
             >
-              <BarChart3 size={16} />
+              <LineChart size={16} aria-hidden="true" /><span>Projection</span>
             </button>
             <button
               onClick={() => {
                 setViewMode("breakdown");
                 setIsScrubbing(false);
               }}
-              className={`p-1.5 rounded-md transition-all ${viewMode === "breakdown" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`}
+              className={`p-1.5 rounded-md transition-colors duration-100 ${viewMode === "breakdown" ? "bg-forest text-on-forest" : "text-slate-400 hover:text-ink"}`}
               title="Account Breakdown"
-              role="tab"
-              aria-selected={viewMode === "breakdown"}
+              aria-pressed={viewMode === "breakdown"}
             >
-              <Layers size={16} />
+              <Layers size={16} aria-hidden="true" /><span>Accounts</span>
             </button>
             {viewMode === "netWorth" && (
-              <div className="w-px bg-slate-700 mx-1" />
+              <div className="chart-divider w-px bg-slate-700 mx-1" />
             )}
             {viewMode === "netWorth" && (
               <button
                 onClick={() => setIsScrubbing(!isScrubbing)}
-                className={`p-1.5 rounded-md transition-all border ${isScrubbing ? "bg-rose-500/20 text-rose-400 border-rose-500/50" : "border-transparent text-slate-400 hover:text-white"}`}
-                title="Interactive Path Scrubber"
+                className={`p-1.5 rounded-md transition-colors duration-100 border ${isScrubbing ? "bg-rose-500/20 text-rose-400 border-rose-500/50" : "border-transparent text-slate-400 hover:text-ink"}`}
+                title="Explore a simulated path"
+                aria-expanded={isScrubbing}
+                aria-controls={`${chartId}-path`}
+                aria-pressed={isScrubbing}
+                disabled={!percentilePaths?.[scrubPercentile] || !percentileDetails?.[scrubPercentile]}
               >
                 <Activity size={16} />
               </button>
             )}
             {viewMode === "netWorth" && (
               <button
+                disabled={!logAllowed}
+                aria-pressed={isLogScale}
                 onClick={() => {
                   setIsLogScale(!isLogScale);
-                  userOverrodeLogScale.current = true;
                 }}
-                className={`p-1.5 rounded-md transition-all border ${isLogScale ? "bg-indigo-500/20 text-indigo-400 border-indigo-500/50" : "border-transparent text-slate-400 hover:text-white"}`}
+                className={`p-1.5 rounded-md transition-colors duration-100 border ${isLogScale ? "bg-indigo-500/20 text-indigo-400 border-indigo-500/50" : "border-transparent text-slate-400 hover:text-ink"}`}
+                aria-label={!logAllowed ? "Logarithmic scale requires wealth of at least $1" : isLogScale
+                  ? "Log scale: Switch to Linear Scale" : "Log scale: Switch to Logarithmic Scale"}
                 title={
-                  isLogScale
+                  !logAllowed ? "Logarithmic scale requires wealth of at least $1" : isLogScale
                     ? "Switch to Linear Scale"
                     : "Switch to Logarithmic Scale"
                 }
               >
-                <TrendingUp size={16} />
+                <span className="chart-scale-toggle">Log</span>
               </button>
             )}
             {viewMode === "netWorth" && (
               <button
+                aria-pressed={isBandsVisible}
                 onClick={() => setIsBandsVisible(!isBandsVisible)}
-                className={`p-1.5 rounded-md transition-all border ${!isBandsVisible ? "bg-slate-700 text-slate-300 border-slate-600" : "border-transparent text-slate-400 hover:text-white"}`}
+                className={`p-1.5 rounded-md transition-colors duration-100 border ${!isBandsVisible ? "bg-slate-700 text-slate-300 border-slate-600" : "border-transparent text-slate-400 hover:text-ink"}`}
                 title={
                   isBandsVisible
-                    ? "Hide Confidence Bands"
-                    : "Show Confidence Bands"
+                    ? "Hide outcome range"
+                    : "Show outcome range"
                 }
               >
                 {isBandsVisible ? <Eye size={16} /> : <EyeOff size={16} />}
@@ -295,202 +200,173 @@ const ResultsChart: React.FC<ResultsChartProps> = ({
             )}
           </div>
 
+        </div>
+          <button
+            data-chart-fullscreen
+            onClick={toggleFullscreen}
+            className="chart-expand text-slate-400 hover:text-ink hover:bg-slate-800 p-2 rounded-lg transition-colors"
+            title={isMaximized ? "Minimize Graph" : "Maximize Graph"}
+            aria-label={isMaximized ? "Minimize chart" : "Maximize chart"}
+          >
+            {isMaximized ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
+          </button>
+
           {/* Legend — visible on all sizes */}
-          <div className="hidden sm:flex flex-wrap gap-4 text-xs font-bold justify-end border-l border-slate-800 pl-4 ml-2">
+          <div className="chart-legend" aria-label="Chart legend">
             {viewMode === "netWorth" ? (
               <>
                 <div className="flex items-center gap-1">
-                  <div className="w-3 h-1 bg-cyan-500 rounded-full shadow-[0_0_5px_rgba(6,182,212,0.5)]"></div>{" "}
-                  Baseline
-                </div>
-                <div className="flex items-center gap-1">
-                  <div className="w-3 h-1 bg-indigo-500 rounded-full"></div>{" "}
+                  <span className="chart-key" data-series="median" style={{borderColor:CHART_PALETTE.median}} />
                   Median
                 </div>
+                <div className="flex items-center gap-1">
+                  <span className="chart-key is-dashed" data-series="baseline" style={{borderColor:CHART_PALETTE.baseline}} />
+                  Baseline
+                </div>
+                {isScrubbing && <div className="flex items-center gap-1"><span className="chart-key" style={{borderColor:CHART_PALETTE.selected}} />Selected path</div>}
                 {isBandsVisible && (
                   <div className="flex items-center gap-1">
-                    <div className="w-3 h-3 bg-slate-700 border border-slate-600 rounded"></div>{" "}
-                    5th-95th Percentile
+                    <span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.rangeFill,borderColor:CHART_PALETTE.range}} />
+                    10th–90th percentile
                   </div>
                 )}
               </>
             ) : (
               <>
                 <div className="flex items-center gap-1">
-                  <div className="w-3 h-3 bg-indigo-500 rounded"></div> 401k
+                  <span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.deferred}} />401k
                 </div>
                 <div className="flex items-center gap-1">
-                  <div className="w-3 h-3 bg-cyan-500 rounded"></div> Brokerage
+                  <span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.brokerage}} />Brokerage
                 </div>
                 <div className="flex items-center gap-1">
-                  <div className="w-3 h-3 bg-emerald-500 rounded"></div> Roth
+                  <span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.roth}} />Roth
                 </div>
                 <div className="flex items-center gap-1">
-                  <div className="w-3 h-3 bg-amber-500 rounded"></div> HSA
+                  <span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.hsa}} />HSA
                 </div>
+                <div className="flex items-center gap-1"><span className="chart-key is-band" style={{backgroundColor:CHART_PALETTE.cash}} />Cash</div>
               </>
             )}
           </div>
-
-          <button
-            onClick={() => setIsMaximized(!isMaximized)}
-            className="text-slate-400 hover:text-white hover:bg-slate-800 p-2 rounded-lg transition-colors"
-            title={isMaximized ? "Minimize Graph" : "Maximize Graph"}
-            aria-label={isMaximized ? "Minimize chart" : "Maximize chart"}
-          >
-            {isMaximized ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
-          </button>
-        </div>
       </div>
 
       <div className="flex-1 w-full min-h-0">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" onResize={handlePlotResize}>
           {viewMode === "netWorth" ? (
             <ComposedChart
+              key={isLogScale ? "log" : "linear"}
+              accessibilityLayer
+              aria-label="Projected net worth by age"
               data={sanitizedData}
               margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
             >
-              <defs>
-                <linearGradient id="colorMedian" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="5%"
-                    stopColor={COLORS.primary}
-                    stopOpacity={0.3}
-                  />
-                  <stop
-                    offset="95%"
-                    stopColor={COLORS.primary}
-                    stopOpacity={0}
-                  />
-                </linearGradient>
-                <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="1.5" result="coloredBlur" />
-                  <feComponentTransfer in="coloredBlur" result="softBlur">
-                    <feFuncA type="linear" slope="0.7" />
-                  </feComponentTransfer>
-                  <feMerge>
-                    <feMergeNode in="softBlur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
               <CartesianGrid
-                strokeDasharray="3 3"
-                stroke={COLORS.grid}
+                syncWithTicks
+                stroke={CHART_PALETTE.grid}
                 vertical={false}
-                opacity={0.3}
+                opacity={0.8}
               />
 
               <XAxis
                 dataKey="age"
-                tick={{ fontSize: 12, fill: COLORS.neutral }}
-                tickLine={false}
-                axisLine={false}
+                ticks={ageTicks}
+                tickMargin={8}
+                height={32}
+                tick={{ fontSize: 13, fill: CHART_PALETTE.neutral }}
+                tickLine={{stroke:CHART_PALETTE.tick,strokeWidth:1}}
+                tickSize={4}
+                axisLine={{stroke:CHART_PALETTE.axis,strokeWidth:1}}
                 interval="preserveStartEnd"
-                minTickGap={30}
+                minTickGap={10}
               />
 
               <YAxis
-                tickFormatter={(val) => formatCurrency(val)}
-                tick={{ fontSize: 12, fill: COLORS.neutral }}
-                tickLine={false}
+                tickFormatter={formatAxisCurrency}
+                tick={{ fontSize: 13, fill: CHART_PALETTE.neutral }}
+                tickLine={{stroke:CHART_PALETTE.tick,strokeWidth:1}}
+                tickSize={4}
                 axisLine={false}
-                width={60}
+                tickMargin={7}
+                width={62}
                 scale={isLogScale ? "log" : "linear"}
-                domain={[isLogScale ? 10000 : "auto", yAxisMax]}
+                domain={isLogScale ? [logMinimum, logMaximum] : [0, "auto"]}
+                ticks={isLogScale ? logTicks : undefined}
               />
 
               <Tooltip
-                content={<CustomTooltip />}
-                cursor={{ stroke: COLORS.grid, strokeWidth: 1 }}
+                position={narrowPlot?{x:0,y:8}:undefined}
+                isAnimationActive={false}
+                content={<CustomTooltip showBands={isBandsVisible} />}
+                cursor={{ stroke: CHART_PALETTE.retirement, strokeWidth: 1, strokeOpacity:0.65 }}
               />
 
               <ReferenceLine
                 x={retirementAge}
-                stroke={COLORS.warning}
-                strokeDasharray="3 3"
-                label={{
-                  value: "Retire",
-                  fill: COLORS.warning,
-                  fontSize: 10,
-                  position: "insideTopLeft",
-                }}
+                stroke={CHART_PALETTE.retirement}
+                strokeWidth={1.25}
+                strokeDasharray="5 5"
+                label={retirementLabel}
               />
 
-              {/* Sequence of Returns Risk: Fragility Zone */}
-              <ReferenceArea
-                x1={Math.max(sanitizedData[0]?.age || 0, retirementAge - 5)}
-                x2={Math.min(
-                  sanitizedData[sanitizedData.length - 1]?.age || 100,
-                  retirementAge + 10,
-                )}
-                fill={COLORS.warning}
-                fillOpacity={0.06}
-              />
 
               {/* 1. Outer Range Fan (Bottom Layer) */}
               {isBandsVisible && (
                 <Area
-                  type="monotone"
+                  type="linear"
                   dataKey="rangeOuter"
-                  stroke="none"
-                  fill="#94a3b8"
-                  fillOpacity={0.1}
-                  animationDuration={750}
-                  name="5th-95th Percentile"
+                  activeDot={false}
+                  stroke={CHART_PALETTE.range}
+                  strokeWidth={0.75}
+                  strokeOpacity={0.4}
+                  fill={CHART_PALETTE.range}
+                  fillOpacity={0.18}
+                  isAnimationActive={false}
+                  name="10th–90th Percentile"
                 />
               )}
 
-              {/* 1.5. Inner Range Fan (Middle Layer) */}
-              {isBandsVisible && (
-                <Area
-                  type="monotone"
-                  dataKey="rangeInner"
-                  stroke="none"
-                  fill="#94a3b8"
-                  fillOpacity={0.15}
-                  animationDuration={750}
-                  name="25th-75th Percentile"
-                />
-              )}
 
-              {/* 2. Median Area (Middle Layer) */}
-              <Area
-                type="monotone"
-                dataKey="median"
-                stroke={COLORS.primary}
-                strokeWidth={3}
-                fill="url(#colorMedian)"
-                name="Median"
-                animationDuration={750}
-              />
-
-              {/* 3. Deterministic Line (Top Layer) */}
+              {/* Reference plan is drawn below the median at intersections. */}
               <Line
-                type="monotone"
-                dataKey="deterministic"
-                stroke={COLORS.deterministic}
-                strokeWidth={isScrubbing ? 1.5 : 2.5}
-                strokeOpacity={isScrubbing ? 0.4 : 0.9}
+                type="linear"
+                dataKey="plottedBaseline"
+                stroke={CHART_PALETTE.baseline}
+                strokeDasharray="6 4"
+                strokeWidth={isScrubbing ? 1.25 : 1.75}
+                strokeOpacity={isScrubbing ? 0.4 : 0.95}
                 dot={false}
-                activeDot={{ r: 6, fill: COLORS.deterministic, stroke: "#fff" }}
+                activeDot={{ r: 4, fill: CHART_PALETTE.baseline, stroke: CHART_PALETTE.surface, strokeWidth: 2 }}
                 name="Baseline"
-                filter={isScrubbing ? undefined : "url(#glow)"}
-                animationDuration={750}
-                isAnimationActive={true}
+
+                isAnimationActive={false}
               />
 
-              {/* 4. Scrubbed Path Line (Highlight Layer) */}
+              {/* Primary series remains crisp where the two projections overlap. */}
+              <Line
+                type="linear"
+                dataKey="plottedMedian"
+                stroke={CHART_PALETTE.median}
+                strokeWidth={isScrubbing?2:2.75}
+                strokeOpacity={isScrubbing ? 0.65 : 1}
+                dot={data.length===1?{r:3}:false}
+                activeDot={{ r: 5, fill: CHART_PALETTE.median, stroke: CHART_PALETTE.surface, strokeWidth: 2 }}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                name="Median"
+                isAnimationActive={false}
+              />
+
+              {/* Selected actual path, without a blur that could obscure annual changes. */}
               {isScrubbing && (
                 <Line
-                  type="monotone"
-                  dataKey="scrubPath"
-                  stroke="#fb7185" // vibrant rose-400
+                  type="linear"
+                  dataKey="plottedScrubPath"
+                  stroke={CHART_PALETTE.selected}
                   strokeWidth={3}
                   dot={false}
-                  activeDot={{ r: 6, fill: "#fb7185", stroke: "#fff" }}
-                  name={`${scrubPercentile}th Percentile Path`}
-                  filter="url(#glow)"
+                  activeDot={{ r: 6, fill: CHART_PALETTE.selected, stroke: CHART_PALETTE.surface }}
+                  name="Selected actual path"
                   animationDuration={0} // instant update while scrubbing
                   isAnimationActive={false}
                 />
@@ -498,151 +374,128 @@ const ResultsChart: React.FC<ResultsChartProps> = ({
             </ComposedChart>
           ) : (
             <AreaChart
+              accessibilityLayer
+              aria-label="Baseline account balances by age"
               data={sanitizedData}
               margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
             >
               <CartesianGrid
-                strokeDasharray="3 3"
-                stroke={COLORS.grid}
+                syncWithTicks
+                stroke={CHART_PALETTE.grid}
                 vertical={false}
-                opacity={0.3}
+                opacity={0.8}
               />
               <XAxis
                 dataKey="age"
-                tick={{ fontSize: 12, fill: COLORS.neutral }}
-                tickLine={false}
-                axisLine={false}
+                ticks={ageTicks}
+                tickMargin={8}
+                height={32}
+                tick={{ fontSize: 13, fill: CHART_PALETTE.neutral }}
+                tickLine={{stroke:CHART_PALETTE.tick,strokeWidth:1}}
+                tickSize={4}
+                axisLine={{stroke:CHART_PALETTE.axis,strokeWidth:1}}
                 interval="preserveStartEnd"
-                minTickGap={30}
+                minTickGap={10}
               />
               <YAxis
-                tickFormatter={(val) => formatCurrency(val)}
-                tick={{ fontSize: 12, fill: COLORS.neutral }}
-                tickLine={false}
+                tickFormatter={formatAxisCurrency}
+                tick={{ fontSize: 13, fill: CHART_PALETTE.neutral }}
+                tickLine={{stroke:CHART_PALETTE.tick,strokeWidth:1}}
+                tickSize={4}
                 axisLine={false}
-                width={60}
-                domain={[0, yAxisMax === "auto" ? "auto" : yAxisMax]}
+                tickMargin={7}
+                width={62}
+                domain={[0,"auto"]}
               />
               <Tooltip
+                position={narrowPlot?{x:0,y:8}:undefined}
+                isAnimationActive={false}
                 content={<CustomTooltip />}
-                cursor={{ stroke: COLORS.grid, strokeWidth: 1 }}
+                cursor={{ stroke: CHART_PALETTE.retirement, strokeWidth: 1, strokeOpacity:0.65 }}
               />
               <ReferenceLine
                 x={retirementAge}
-                stroke={COLORS.warning}
-                strokeDasharray="3 3"
+                stroke={CHART_PALETTE.retirement}
+                strokeWidth={1.25}
+                strokeDasharray="5 5"
+                label={retirementLabel}
               />
 
-              {/* Sequence of Returns Risk: Fragility Zone */}
-              <ReferenceArea
-                x1={Math.max(sanitizedData[0]?.age || 0, retirementAge - 5)}
-                x2={Math.min(
-                  sanitizedData[sanitizedData.length - 1]?.age || 100,
-                  retirementAge + 10,
-                )}
-                fill={COLORS.warning}
-                fillOpacity={0.06}
-              />
 
+              <Area type="linear" dataKey="detCash" stackId="1" stroke={CHART_PALETTE.cash} fill={CHART_PALETTE.cash} name="Cash" isAnimationActive={false} />
               <Area
-                type="monotone"
+                type="linear"
                 dataKey="detHsa"
                 stackId="1"
-                stroke={COLORS.warning}
-                fill={COLORS.warning}
+                stroke={CHART_PALETTE.hsa}
+                fill={CHART_PALETTE.hsa}
                 fillOpacity={0.8}
                 name="HSA"
-                animationDuration={750}
+                isAnimationActive={false}
               />
               <Area
-                type="monotone"
+                type="linear"
                 dataKey="detRoth"
                 stackId="1"
-                stroke={COLORS.secondary}
-                fill={COLORS.secondary}
+                stroke={CHART_PALETTE.roth}
+                fill={CHART_PALETTE.roth}
                 fillOpacity={0.8}
                 name="Roth"
-                animationDuration={750}
+                isAnimationActive={false}
               />
               <Area
-                type="monotone"
+                type="linear"
                 dataKey="detTaxable"
                 stackId="1"
-                stroke={COLORS.deterministic}
-                fill={COLORS.deterministic}
+                stroke={CHART_PALETTE.brokerage}
+                fill={CHART_PALETTE.brokerage}
                 fillOpacity={0.8}
                 name="Brokerage"
-                animationDuration={750}
+                isAnimationActive={false}
               />
               <Area
-                type="monotone"
+                type="linear"
                 dataKey="detDeferred"
                 stackId="1"
-                stroke={COLORS.primary}
-                fill={COLORS.primary}
+                stroke={CHART_PALETTE.deferred}
+                fill={CHART_PALETTE.deferred}
                 fillOpacity={0.8}
                 name="401k/Deferred"
-                animationDuration={750}
+                isAnimationActive={false}
               />
             </AreaChart>
           )}
         </ResponsiveContainer>
       </div>
 
-      {/* Path Dependency Scrubber UI */}
-      {viewMode === "netWorth" &&
-        isScrubbing &&
-        percentileDetails &&
-        percentileDetails[scrubPercentile] && (
-          <div className="mt-4 bg-slate-900 border border-slate-700/80 p-4 rounded-xl shadow-inner animate-in slide-in-from-bottom-2 shrink-0">
-            <div className="flex flex-col sm:flex-row gap-5 items-center">
-              <div className="flex-1 w-full flex flex-col justify-center">
-                <div className="flex justify-between text-xs text-slate-400 mb-2 px-1">
-                  <span>1st Percentile (Worst)</span>
-                  <span className="text-rose-400 font-bold tracking-wide">
-                    {scrubPercentile}th PERCENTILE PATH
-                  </span>
-                  <span>99th Percentile (Best)</span>
-                </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="99"
-                  step="1"
-                  value={scrubPercentile}
-                  onChange={(e) => setScrubPercentile(parseInt(e.target.value))}
-                  className="w-full accent-rose-500 bg-slate-800 h-2 rounded-lg appearance-none cursor-ew-resize border border-slate-700"
-                />
-              </div>
-              <div className="sm:w-2/5 text-xs text-slate-300 border-l border-slate-700/80 pl-5 py-0.5">
-                <span className="block text-slate-400 uppercase tracking-wider text-[10px] font-bold mb-1">
-                  Path Metrics
-                </span>
-                <p className="leading-snug">
-                  This exact sequence experienced{" "}
-                  <span className="text-white font-bold">
-                    {percentileDetails[scrubPercentile].crashes} crashes
-                  </span>{" "}
-                  (years dropping {">"}15%) and a maximum peak-to-trough
-                  drawdown of{" "}
-                  <span className="text-white font-bold">
-                    {(
-                      percentileDetails[scrubPercentile].maxDrawdown * 100
-                    ).toFixed(1)}
-                    %
-                  </span>
-                  .
-                </p>
-                {percentileDetails[scrubPercentile].depletionAge && (
-                  <p className="mt-1.5 text-rose-400 font-bold bg-rose-500/10 inline-block px-2 py-0.5 rounded border border-rose-500/20">
-                    Depleted at age{" "}
-                    {percentileDetails[scrubPercentile].depletionAge}
-                  </p>
-                )}
-              </div>
-            </div>
+      <div className="chart-axis-caption">
+        <span>{viewMode === "netWorth" && isLogScale && hasBelowLogFloor
+          ? `Values below ${formatCurrency(logMinimum)} are off scale.` : ""}</span>
+        <span>Age</span>
+      </div>
+
+      {viewMode === "netWorth" && isScrubbing && percentileDetails?.[scrubPercentile] && (
+        <div id={`${chartId}-path`} className="chart-path-panel">
+          <div className="chart-path-slider">
+            <div className="chart-path-rank"><span>Terminal wealth rank</span>
+              <strong>Path {percentileDetails[scrubPercentile].pathId} · {scrubPercentile}%</strong></div>
+            <input aria-label="Selected terminal percentile" aria-describedby={`${chartId}-path-definition`}
+              type="range" min="1" max="99" step="1" value={scrubPercentile}
+              onChange={event=>setScrubPercentile(Number(event.target.value))}/>
+            <div className="chart-path-ends"><span>1st</span><span>99th</span></div>
           </div>
-        )}
+          <dl className="chart-path-stats">
+            <div><dt>Crashes</dt><dd data-testid="path-crashes">{percentileDetails[scrubPercentile].crashes}</dd></div>
+            <div><dt>Max drawdown</dt><dd>{(percentileDetails[scrubPercentile].maxDrawdown*100).toFixed(1)}%</dd></div>
+            <div><dt>Inflation / yr</dt><dd>{(percentileDetails[scrubPercentile].avgInflation*100).toFixed(2)}%</dd></div>
+          </dl>
+          <p id={`${chartId}-path-definition`} className="sr-only">An actual simulation path ranked by final wealth.
+            This differs from the median in each year. Crashes are equity returns at or below minus 15 percent.
+            Drawdown uses real wealth including cash flows. Inflation is the realized annualized rate.</p>
+          {percentileDetails[scrubPercentile].depletionAge !== null && <p className="chart-path-depletion">
+            Depleted at age {percentileDetails[scrubPercentile].depletionAge}</p>}
+        </div>
+      )}
     </div>
   );
 };

@@ -5,9 +5,9 @@
   "type": "module",
   "engines": {
     "node": ">=22.23.3 <23",
-    "npm": "12.2.0"
+    "pnpm": "10.34.10"
   },
-  "packageManager": "npm@12.2.0",
+  "packageManager": "pnpm@10.34.10",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -17,10 +17,13 @@
     "test": "vitest run --exclude \"tests/**\"",
     "test:watch": "vitest --exclude \"tests/**\"",
     "bench": "vitest bench",
-    "validate": "npm run typecheck && npm run lint && npm run test",
-    "prepare": "husky"
+    "validate": "pnpm run typecheck && pnpm run lint && pnpm run test",
+    "prepare": "husky",
+    "build:headless": "node scripts/build-headless.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/newsreader": "5.3.0",
+    "@fontsource/source-sans-3": "5.3.1",
     "lucide-react": "0.292.0",
     "react": "18.2.0",
     "react-dom": "18.2.0",
@@ -28,12 +31,13 @@
     "zustand": "^5.0.11"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.58.2",
     "@tailwindcss/postcss": "^4.2.1",
     "@types/node": "^22.14.0",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
     "@vitejs/plugin-react": "^5.0.0",
     "@vitest/coverage-v8": "4.1.12",
     "autoprefixer": "^10.4.24",
@@ -45,15 +49,12 @@
     "tailwindcss": "^4.2.1",
     "typescript": "~5.8.2",
     "typescript-eslint": "^8.56.1",
-    "vite": "6.4.5",
+    "vite": "6.4.6",
     "vitest": "4.1.12"
   },
   "lint-staged": {
     "*.{ts,tsx}": [
       "eslint --fix"
     ]
-  },
-  "allowScripts": {
-    "esbuild@0.25.12": true
   }
 }

@@ -11,6 +11,7 @@ const formatter = new Intl.NumberFormat("en-US", {
 });
 
 export const formatCurrency = (value: number): string => {
-  if (value === 0) return "$0";
+  if (!Number.isFinite(value)) return "Unavailable";
+  if (Math.abs(value) < 1e-6) return "$0";
   return formatter.format(value).replace("K", "k");
 };

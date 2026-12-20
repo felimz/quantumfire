@@ -1,28 +1,23 @@
-/**
- * mortality.ts - Actuarial Survival Models
- *
- * Provides Gompertz-Makeham approximations of human mortality
- * to weight sequence-of-return failures by the actual probability
- * of living to experience them.
+import reference from "./survivalReference.json";
+
+export const SURVIVAL_REFERENCE_ID = reference.id;
+export function supportsSurvivalReference(currentAge: number, targetAge: number): boolean {
+  return Number.isFinite(currentAge)&&Number.isFinite(targetAge)&&currentAge>=0&&currentAge<120&&targetAge<=120;
+}
+/** Conditional 50/50 sex mixture of published SSA period survival, not a
+ * personal birth-cohort lifespan or a joint household/care model. Fractional
+ * ages use constant force within the published single-year interval.
  */
-
-export function getSurvivalProbability(
-  currentAge: number,
-  targetAge: number,
-): number {
-  if (targetAge <= currentAge) return 1.0;
-
-  // Typical Gompertz-Makeham parameters for adult human mortality
-  const A = 0.0005; // Makeham term (age-independent accidents/shocks)
-  const B = 0.000035; // Gompertz base (baseline biological aging rate)
-  const C = 0.09; // Gompertz exponential growth (mortality risk doubles roughly every 8 years)
-
-  const duration = targetAge - currentAge;
-
-  const term1 = A * duration;
-  const term2 = (B / C) * (Math.exp(C * targetAge) - Math.exp(C * currentAge));
-
-  const cumulativeHazard = term1 + term2;
-
-  return Math.exp(-cumulativeHazard);
+export function getSurvivalProbability(currentAge: number, targetAge: number): number {
+  if (!Number.isFinite(currentAge)||!Number.isFinite(targetAge)||currentAge<0||targetAge<0) throw new Error("Invalid survival reference ages");
+  if(targetAge<=currentAge) return 1;
+  if(!supportsSurvivalReference(currentAge,targetAge)) throw new Error("Age exceeds the published survival reference");
+  let male=1,female=1,age=currentAge;
+  while(age<targetAge) {
+    const interval=Math.floor(age),span=Math.min(targetAge,interval+1)-age;
+    male*=Math.pow(1-reference.qxMale[interval],span);
+    female*=Math.pow(1-reference.qxFemale[interval],span);
+    age+=span;
+  }
+  return .5*male+.5*female;
 }

@@ -1,0 +1,21 @@
+/** Shared by the plotted series, legends and tooltips. */
+export const CHART_PALETTE={
+  median:"var(--chart-median)",
+  baseline:"var(--chart-baseline)",
+  range:"var(--chart-range)",
+  rangeFill:"var(--chart-range-fill)",
+  retirement:"var(--chart-retirement)",
+  selected:"var(--chart-selected)",
+  deferred:"var(--chart-deferred)",
+  brokerage:"var(--chart-brokerage)",
+  roth:"var(--chart-roth)",
+  hsa:"var(--chart-hsa)",
+  cash:"var(--chart-cash)",
+  taxSecondary:"var(--chart-tax-secondary)",
+  taxFill:"var(--chart-tax-fill)",
+  neutral:"var(--muted)",
+  grid:"var(--chart-grid)",
+  tick:"var(--chart-tick)",
+  axis:"var(--chart-axis)",
+  surface:"var(--surface)",
+} as const;

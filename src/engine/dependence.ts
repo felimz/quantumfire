@@ -1,3 +1,5 @@
+import { Rng, defaultRng } from "./rng";
+
 /**
  * Calculates the inverse of the standard normal cumulative distribution function.
  * Uses the Beasley-Springer-Moro approximation.
@@ -21,29 +23,30 @@ export const normInv = (p: number): number => {
   const c8 = 0.0000002888167364;
   const c9 = 0.00000003960315187;
 
-  let x = 0;
+  // Clamp p to [1e-15, 1 - 1e-15] to avoid returning 0 on boundary extremes
+  const clampedP = Math.min(Math.max(p, 1e-15), 1 - 1e-15);
+
+  let x: number;
   let r: number;
   const split = 0.42;
 
-  if (p > 0 && p < 1) {
-    if (Math.abs(p - 0.5) < split) {
-      r = (p - 0.5) * (p - 0.5);
-      x =
-        ((p - 0.5) * (((a4 * r + a3) * r + a2) * r + a1)) /
-        ((((b4 * r + b3) * r + b2) * r + b1) * r + 1);
-    } else {
-      r = p;
-      if (p > 0.5) r = 1 - p;
-      r = Math.log(-Math.log(r));
-      x =
-        c1 +
-        r *
-          (c2 +
-            r *
-              (c3 +
-                r * (c4 + r * (c5 + r * (c6 + r * (c7 + r * (c8 + r * c9)))))));
-      if (p < 0.5) x = -x;
-    }
+  if (Math.abs(clampedP - 0.5) < split) {
+    r = (clampedP - 0.5) * (clampedP - 0.5);
+    x =
+      ((clampedP - 0.5) * (((a4 * r + a3) * r + a2) * r + a1)) /
+      ((((b4 * r + b3) * r + b2) * r + b1) * r + 1);
+  } else {
+    r = clampedP;
+    if (clampedP > 0.5) r = 1 - clampedP;
+    r = Math.log(-Math.log(r));
+    x =
+      c1 +
+      r *
+        (c2 +
+          r *
+            (c3 +
+              r * (c4 + r * (c5 + r * (c6 + r * (c7 + r * (c8 + r * c9)))))));
+    if (clampedP < 0.5) x = -x;
   }
 
   return x;
@@ -58,15 +61,19 @@ export const normInv = (p: number): number => {
  *              As theta -> 0, variables become independent.
  *              As theta -> infinity, variables perfectly covary conditionally on the lower tail.
  * @param dimensions Number of variables to generate (e.g., 3 for Taxable, Deferred, Roth).
+ * @param rng Optional Rng instance for deterministic sampling
  * @returns An array of correlated uniform variables [0, 1].
  */
 export const generateClaytonCopulaUniforms = (
   theta: number,
   dimensions: number,
+  rng?: Rng,
 ): number[] => {
+  const r = rng ?? defaultRng;
+
   // If theta is very small, assume independence to avoid division by zero
   if (theta < 0.001) {
-    return Array.from({ length: dimensions }, () => Math.random());
+    return Array.from({ length: dimensions }, () => r.next());
   }
 
   // 1. Generate a Gamma-distributed frailty variable V ~ Gamma(1/theta, 1)
@@ -78,8 +85,8 @@ export const generateClaytonCopulaUniforms = (
     const c = (Math.E + alpha) / Math.E;
     let accepted = false;
     while (!accepted) {
-      const u1 = Math.random();
-      const u2 = Math.random();
+      const u1 = r.next();
+      const u2 = r.next();
       const w = c * u1;
 
       if (w <= 1) {
@@ -100,19 +107,11 @@ export const generateClaytonCopulaUniforms = (
     const c = 1 / Math.sqrt(9 * d);
     let accepted = false;
     while (!accepted) {
-      // standard normal
-      let u: number, x: number;
-      do {
-        u = Math.random();
-      } while (u === 0);
-      do {
-        x = Math.random();
-      } while (x === 0);
-      const z = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * x);
+      const z = r.nextGaussian(0, 1);
 
       if (z > -1 / c) {
         const v_temp = Math.pow(1 + c * z, 3);
-        const y = Math.random();
+        const y = r.next();
         if (Math.log(y) < 0.5 * z * z + d - d * v_temp + d * Math.log(v_temp)) {
           v = d * v_temp;
           accepted = true;
@@ -124,7 +123,9 @@ export const generateClaytonCopulaUniforms = (
   // 2. Map standard uniforms through the inverse Laplace transform given V
   const uniforms = new Array(dimensions);
   for (let i = 0; i < dimensions; i++) {
-    const e = -Math.log(Math.random()); // Standard exponential
+    let u = r.next();
+    while (u === 0) u = r.next();
+    const e = -Math.log(u); // Standard exponential
     // Inverse Laplace transform for Clayton: (1 + e / v)^(-1/theta)
     uniforms[i] = Math.pow(1 + e / v, -1 / theta);
   }
@@ -138,12 +139,85 @@ export const generateClaytonCopulaUniforms = (
  *
  * @param theta Copula dependence parameter
  * @param dimensions Number of assets
+ * @param rng Optional Rng instance
  * @returns Array of standard normal Z-scores with lower tail dependence
  */
 export const generateCorrelatedShocks = (
   theta: number,
   dimensions: number,
+  rng?: Rng,
 ): number[] => {
-  const uniforms = generateClaytonCopulaUniforms(theta, dimensions);
+  const uniforms = generateClaytonCopulaUniforms(theta, dimensions, rng);
   return uniforms.map((u) => normInv(u));
+};
+
+/**
+ * Fast zero-allocation version of generateCorrelatedShocks specialized for 2 dimensions (Equities & Bonds).
+ * Writes standard normal shocks directly into `out[0]` and `out[1]`.
+ */
+export const generateCorrelatedShocks2D = (
+  theta: number,
+  rng: Rng | undefined,
+  out: Float64Array,
+): void => {
+  const r = rng ?? defaultRng;
+
+  if (theta < 0.001) {
+    out[0] = normInv(r.next());
+    out[1] = normInv(r.next());
+    return;
+  }
+
+  const alpha = 1 / theta;
+  let v = 0;
+
+  if (alpha < 1) {
+    const c = (Math.E + alpha) / Math.E;
+    let accepted = false;
+    while (!accepted) {
+      const u1 = r.next();
+      const u2 = r.next();
+      const w = c * u1;
+
+      if (w <= 1) {
+        v = Math.pow(w, 1 / alpha);
+        if (u2 <= Math.exp(-v)) {
+          accepted = true;
+        }
+      } else {
+        v = -Math.log((c - w) / alpha);
+        if (u2 <= Math.pow(v, alpha - 1)) {
+          accepted = true;
+        }
+      }
+    }
+  } else {
+    const d = alpha - 1 / 3;
+    const c = 1 / Math.sqrt(9 * d);
+    let accepted = false;
+    while (!accepted) {
+      const z = r.nextGaussian(0, 1);
+      if (z > -1 / c) {
+        const v_temp = Math.pow(1 + c * z, 3);
+        const y = r.next();
+        if (Math.log(y) < 0.5 * z * z + d - d * v_temp + d * Math.log(v_temp)) {
+          v = d * v_temp;
+          accepted = true;
+        }
+      }
+    }
+  }
+
+  let u0 = r.next();
+  while (u0 === 0) u0 = r.next();
+  const e0 = -Math.log(u0);
+  const unif0 = Math.pow(1 + e0 / v, -alpha);
+
+  let u1 = r.next();
+  while (u1 === 0) u1 = r.next();
+  const e1 = -Math.log(u1);
+  const unif1 = Math.pow(1 + e1 / v, -alpha);
+
+  out[0] = normInv(unif0);
+  out[1] = normInv(unif1);
 };

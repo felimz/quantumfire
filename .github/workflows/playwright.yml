@@ -6,23 +6,27 @@ on:
     branches: [ main, master ]
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
       with:
         node-version-file: .node-version
-    - name: Pin npm
-      run: npm install --global "npm@$(cat .npm-version)"
+    - name: Enable pinned pnpm
+      run: corepack enable pnpm
     - name: Install dependencies
-      run: npm ci
-    - name: Install Playwright Browsers
-      run: npx playwright install --with-deps
+      run: pnpm install --frozen-lockfile
+    - name: Install Playwright browser
+      run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
     - name: Verify diagnostic size controls
       run: node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs
     - name: Run Playwright tests
-      run: npx playwright test --reporter=line,html,json
+      run: pnpm exec playwright test --project=${{ matrix.browser }} --reporter=line,html,json
       env:
         PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/ci-results.json
         PLAYWRIGHT_HTML_OPEN: never

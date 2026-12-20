@@ -1,10 +1,10 @@
 # Logs
 logs
 *.log
-npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+.pnpm-store/
 lerna-debug.log*
 
 node_modules
@@ -31,6 +31,7 @@ dist-ssr
 /playwright/.auth/
 
 # Custom outputs
+.workspace/
 benchmark_dist/
 diagnose_output.txt
 eslint.json

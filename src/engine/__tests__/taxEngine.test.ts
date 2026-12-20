@@ -82,6 +82,23 @@ describe("taxEngine calculations", () => {
     expect(result.cgTax).toBe(0); // All gains within 0% bracket
   });
 
+  it("should offset LTCG with unused standard deduction when ordinary income is below deduction (H-4)", () => {
+    // $0 ordinary income, $60,000 LTCG
+    // Standard deduction ($16,100) offsets LTCG directly: taxable LTCG = 60,000 - 16,100 = 43,900
+    // 43,900 is below the 0% bracket cap (49,450), so total cgTax must be $0
+    const res0 = calculateTaxes(0, 60_000);
+    expect(res0.ordinaryTax).toBe(0);
+    expect(res0.cgTax).toBe(0);
+    expect(res0.totalTax).toBe(0);
+
+    // $0 ordinary income, $70,000 LTCG
+    // Taxable LTCG = 70,000 - 16,100 = 53,900
+    // Bracket 0%: 49,450 @ 0% = $0
+    // Bracket 15%: (53,900 - 49,450) = 4,450 @ 15% = $667.50
+    const res1 = calculateTaxes(0, 70_000);
+    expect(res1.cgTax).toBeCloseTo(4450 * 0.15, 2);
+  });
+
   it("should handle very high income reaching top brackets", () => {
     const result = calculateTaxes(1_000_000, 0);
     expect(result.ordinaryTax).toBeGreaterThan(0);
@@ -124,14 +141,23 @@ describe("calculateTaxableSS", () => {
     expect(taxable).toBeCloseTo(9600, 0);
   });
 
-  it("should scale thresholds with inflationMult", () => {
+  it("should NOT scale thresholds with inflation (fixed nominal limits)", () => {
     const ss = 30_000;
     const other = 15_000;
-    // At inflationMult=1, combined = 30k, above base 25k → some taxation
-    const tax1 = calculateTaxableSS(ss, other, 1.0);
-    // At inflationMult=2, base = 50k, combined = 30k < 50k → zero taxation
-    const tax2 = calculateTaxableSS(ss, other, 2.0);
-    expect(tax1).toBeGreaterThan(0);
-    expect(tax2).toBe(0);
+    // combined = 15k + 0.5*30k = 30k. Above base 25k -> 5k is 50% taxable = 2500.
+    // The fact that this function no longer accepts inflationMult ensures the limits are correctly fixed by law.
+    const tax = calculateTaxableSS(ss, other);
+    expect(tax).toBe(2500);
+  });
+
+  it("should cap Tier 1 at 50% of SS benefit when benefit is low (H-5)", () => {
+    // IRS Pub 915 Worksheet 1:
+    // ssBenefit = $6,000, otherIncome = $33,000
+    // Combined = 33,000 + 3,000 = 36,000 (> 34,000)
+    // Tier 1 component: lesser of $4,500 or 50% of benefit ($3,000) = $3,000
+    // Tier 2 component: 85% of (36,000 - 34,000) = $1,700
+    // Total = 3,000 + 1,700 = $4,700 (capped at 85% of 6,000 = 5,100)
+    const tax = calculateTaxableSS(6_000, 33_000);
+    expect(tax).toBe(4700);
   });
 });

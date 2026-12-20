@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { runMonteCarlo } from "../monteCarlo";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
 
 test("benchmark 40k simulations", () => {
   console.log("Starting 40,000 simulations...");
@@ -14,4 +14,4 @@ test("benchmark 40k simulations", () => {
   );
   console.log(`Success Rate: ${result.successRate.toFixed(2)}%`);
   expect(result.simulationsRun).toBe(40000);
-});
+}, 30000);

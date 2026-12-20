@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "unqualified-annual-assumptions-v2",
+  "qualification": "unqualified",
+  "scope": "Annual retirement scenario assumptions with a retrospectively assessed historical reference; no calibrated forecast default",
+  "parameterValues": "The complete scenario snapshot identifies the selected numerical values",
+  "processes": {
+    "equity": "Lognormal annual returns with optional compensated normal log jumps",
+    "bonds": "Annual total-return approximation at the selected account allocation",
+    "fundCosts": "Annual NAV expense approximation on stock/bond growth in invested accounts; not a separate invoice or tax deduction",
+    "taxableDistributions": "Declared qualified equity dividend and ordinary bond income yields, reinvested within total-return NAV with increased aggregate basis; zero omits ongoing distributions",
+    "dependence": "Signed Gaussian stock/bond/log-CPI innovation correlations; optional unfitted Clayton asset stress",
+    "inflation": "Stationary annual log-CPI-growth AR1, arithmetic long-run target, deflation allowed",
+    "mortality": "SSA 2023 period-table conditional 50/50 sex-mixture illustration through age 120; not cohort/household survival",
+    "care": "Independent candidate event probability and rounded normal onset (sigma 3 years); declared costs/duration and horizon truncation, not fitted incidence",
+    "tax": "Supported 2026 single-filer federal subset or explicit headless flat-tax fixture"
+  },
+  "empiricalCalibrationArtifact": null,
+  "historicalReferenceArtifact": "annual-us-equity-treasury-cpi-1928-2025-v1",
+  "retrospectiveLimits": [
+    "Bond 90-percent intervals undercovered rolling observations",
+    "CPI volatility and stock/bond correlation shifted across eras",
+    "Signed dependence did not improve rolling log score versus independent innovations",
+    "No unseen test or prospective probability claim"
+  ]
+}

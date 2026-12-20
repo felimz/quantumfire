@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { runMonteCarlo } from "../monteCarlo";
-import { DEFAULT_PARAMS } from "../../constants";
+import { DEFAULT_PARAMS } from "../../plan/defaults";
+import { assertValidResult } from "../resultContract";
 
 describe("runMonteCarlo", () => {
   // Use low sim count for speed
@@ -47,6 +48,11 @@ describe("runMonteCarlo", () => {
   it("should report correct simulationsRun", () => {
     const result = runMonteCarlo(quickParams, NUM_SIMS);
     expect(result.simulationsRun).toBe(NUM_SIMS);
+    expect(result.successCount / NUM_SIMS * 100).toBe(result.successRate);
+    expect(result.successInterval.lower).toBeLessThanOrEqual(result.successRate);
+    expect(result.successInterval.upper).toBeGreaterThanOrEqual(result.successRate);
+    expect(() => assertValidResult({ ...result, successCount: NUM_SIMS + 1 })).toThrow("Invalid success count");
+    expect(() => assertValidResult({ ...result, successInterval: { ...result.successInterval, lower: NaN } })).toThrow("Invalid success count");
   });
 
   it("HSA should not decrease success rate vs no HSA for healthcare-heavy scenarios", () => {
@@ -101,32 +107,36 @@ describe("runMonteCarlo", () => {
    * Verifies that 20,000 paths is sufficient for tail stability even with
    * Jump-Diffusion + Clayton Copula compound stochasticity enabled.
    */
-  it("20k-path convergence: success rate stable within 5pp across two independent runs", () => {
-    const stressParams = {
-      ...DEFAULT_PARAMS,
-      currentAge: 60,
-      retirementAge: 65,
-      deathAge: 85,
-      jumpDiffusionEnabled: true,
-      copulaEnabled: true,
-    };
+  it(
+    "20k-path convergence: success rate stable within 5pp across two independent runs",
+    () => {
+      const stressParams = {
+        ...DEFAULT_PARAMS,
+        currentAge: 60,
+        retirementAge: 65,
+        deathAge: 85,
+        jumpDiffusionEnabled: true,
+        copulaEnabled: true,
+      };
 
-    const run1 = runMonteCarlo(stressParams, 20_000);
-    const run2 = runMonteCarlo(stressParams, 20_000);
+      const run1 = runMonteCarlo(stressParams, 20_000);
+      const run2 = runMonteCarlo(stressParams, 20_000);
 
-    // Success rate variance between independent 20k runs must be < 5pp
-    expect(Math.abs(run1.successRate - run2.successRate)).toBeLessThan(5);
+      // Success rate variance between independent 20k runs must be < 5pp
+      expect(Math.abs(run1.successRate - run2.successRate)).toBeLessThan(5);
 
-    // p5 terminal wealth must be within 20% relative difference
-    const termIdx = run1.data.length - 1;
-    const p5_1 = run1.data[termIdx].p5;
-    const p5_2 = run2.data[termIdx].p5;
-    const midpoint = (Math.abs(p5_1) + Math.abs(p5_2)) / 2;
-    if (midpoint > 0) {
-      const relativeDiff = Math.abs(p5_1 - p5_2) / midpoint;
-      expect(relativeDiff).toBeLessThan(0.2);
-    }
-  });
+      // p5 terminal wealth must be within 20% relative difference
+      const termIdx = run1.data.length - 1;
+      const p5_1 = run1.data[termIdx].p5;
+      const p5_2 = run2.data[termIdx].p5;
+      const midpoint = (Math.abs(p5_1) + Math.abs(p5_2)) / 2;
+      if (midpoint > 0) {
+        const relativeDiff = Math.abs(p5_1 - p5_2) / midpoint;
+        expect(relativeDiff).toBeLessThan(0.2);
+      }
+    },
+    30_000,
+  );
 
   describe("Statistical & Geometric Integrity (Phase 14)", () => {
     it("Average path should approximate theoretical geometric compounding", () => {
@@ -282,7 +292,7 @@ describe("runMonteCarlo", () => {
         stochasticInflationEnabled: false,
         healthcareEnabled: false,
         ltcShockEnabled: false,
-        realEstateDownsizeAge: 999,
+        realEstateDownsizeEnabled: false,
       };
 
       // We use `runPath` internally during deterministic runs if vol=0

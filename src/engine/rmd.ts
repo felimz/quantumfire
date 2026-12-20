@@ -1,17 +1,19 @@
 /**
  * IRS Required Minimum Distribution (RMD) logic.
  *
- * Uses the actual Uniform Lifetime Table (updated for SECURE 2.0 Act,
- * effective 2024+) rather than a linear approximation.
+ * Single-owner Uniform Lifetime Table, effective 2022 onward.
+ * Inherited accounts and the younger-spouse Table II are outside this model.
  */
 
 /**
- * IRS Uniform Lifetime Table — divisor by age.
- * Source: IRS Publication 590-B, Table III (2024+).
- * Under SECURE 2.0 Act (born 1960+), RMDs begin at age 75.
- * Entries below 75 are omitted since getRMDDivisor returns 0 for those ages.
+ * IRS Publication 590-B, Table III. Commencement is a separate cohort rule.
  */
 const UNIFORM_LIFETIME_TABLE: Record<number, number> = {
+  70: 29.1,
+  71: 28.2,
+  72: 27.4,
+  73: 26.5,
+  74: 25.5,
   75: 24.6,
   76: 23.7,
   77: 22.9,
@@ -53,22 +55,41 @@ const UNIFORM_LIFETIME_TABLE: Record<number, number> = {
   113: 3.1,
   114: 3.0,
   115: 2.9,
+  116: 2.8,
+  117: 2.7,
+  118: 2.5,
+  119: 2.3,
+  120: 2.0,
 };
 
-/** SECURE 2.0 Act RMD start age (born 1960+). */
-const RMD_START_AGE = 75;
+/** Eligibility age threshold for the supported opening years (2026+).
+ * Older cohorts have already commenced by 2026, so the historical 1949 birthday
+ * distinction cannot affect these projected RMDs. 1959 remains an explicit
+ * scenario assumption: TD 10001 reserved the rule; the proposal specifies 73.
+ * Source: https://www.irs.gov/irb/2024-33_IRB
+ */
+export function getRMDStartAge(birthYear: number, rule1959: "age73Proposed" | "age75Alternative" = "age73Proposed"): number {
+  if (!Number.isInteger(birthYear)) throw new Error("RMD birth year must be an integer");
+  if (rule1959 !== "age73Proposed" && rule1959 !== "age75Alternative") throw new Error("Unknown 1959 RMD assumption");
+  if (birthYear < 1949) return 70.5;
+  if (birthYear < 1951) return 72;
+  if (birthYear < 1959) return 73;
+  if (birthYear === 1959) return rule1959 === "age73Proposed" ? 73 : 75;
+  return 75;
+}
 
 /**
  * Returns the RMD divisor for a given age, or 0 if RMDs have not started.
  *
- * For ages beyond the table maximum (116+), returns 2.0 as a minimum floor.
+ * For ages beyond the table maximum (120+), returns 2.0 as a minimum floor.
  */
-export const getRMDDivisor = (age: number): number => {
-  if (age < RMD_START_AGE) return 0;
+export const getRMDDivisor = (age: number, birthYear = 1960, rule1959: "age73Proposed" | "age75Alternative" = "age73Proposed"): number => {
+  if (!Number.isInteger(age) || age < 0) throw new Error("RMD age must be a nonnegative integer");
+  if (age < getRMDStartAge(birthYear, rule1959)) return 0;
 
   const tableValue = UNIFORM_LIFETIME_TABLE[age];
   if (tableValue !== undefined) return tableValue;
 
-  // Ages beyond the table (116+): floor at 2.0
+  // Ages beyond the table (120+): floor at 2.0
   return 2.0;
 };

@@ -3,9 +3,24 @@ import {
   gaussianRandom,
   getMarketFactor,
   getGeometricRate,
+  arithmeticMeanFromCompound,
   poissonRandom,
   getJumpDiffusionFactor,
+  getSocialSecurityActuarialFactor,
 } from "../math";
+describe("compound input conversion",()=>{
+  it("converts a 6% compound assumption at20% log volatility without losing volatility drag",()=>{
+    const arithmetic=arithmeticMeanFromCompound(.06,.2);
+    expect(arithmetic).toBeCloseTo(1.06*Math.exp(.02)-1,14);
+    expect(getGeometricRate(arithmetic,.2)-1).toBeCloseTo(.06,14);
+  });
+  it("inverts the compensated jump law and rejects invalid units",()=>{
+    const arithmetic=arithmeticMeanFromCompound(.06,.2,.1,-.2,.05);
+    expect(getGeometricRate(arithmetic,.2,.1,-.2,.05)-1).toBeCloseTo(.06,14);
+    expect(()=>arithmeticMeanFromCompound(-1,.2)).toThrow();
+    expect(()=>arithmeticMeanFromCompound(.06,-.2)).toThrow();
+  });
+});
 describe("gaussianRandom", () => {
   it("should return values centered around the given mean", () => {
     const samples = Array.from({ length: 50000 }, () => gaussianRandom(10, 1));
@@ -156,5 +171,32 @@ describe("getMarketFactor edge cases", () => {
     const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
     // E[exp(X)] where X ~ N(mu-σ²/2, σ²) = exp(mu) = 1 + mean = 1.07
     expect(avg).toBeCloseTo(1.07, 1);
+  });
+});
+
+describe("getSocialSecurityActuarialFactor", () => {
+  it("should return 1.0 for Full Retirement Age (age 67)", () => {
+    expect(getSocialSecurityActuarialFactor(67)).toBe(1.0);
+  });
+
+  it("should reduce benefit to exactly 70% at age 62 (-30% reduction)", () => {
+    expect(getSocialSecurityActuarialFactor(62)).toBeCloseTo(0.7, 4);
+  });
+
+  it("should calculate correct intermediate reductions between 62 and 67", () => {
+    // Age 66: 1 yr early = 5/9 * 12 = 6.67% reduction -> 93.33%
+    expect(getSocialSecurityActuarialFactor(66)).toBeCloseTo(1 - 20 / 300, 4);
+    // Age 65: 2 yrs early = 86.67%
+    expect(getSocialSecurityActuarialFactor(65)).toBeCloseTo(1 - 40 / 300, 4);
+    // Age 64: 3 yrs early = 80.00%
+    expect(getSocialSecurityActuarialFactor(64)).toBeCloseTo(0.8, 4);
+    // Age 63: 4 yrs early = 75.00%
+    expect(getSocialSecurityActuarialFactor(63)).toBeCloseTo(0.75, 4);
+  });
+
+  it("should increase benefit by 8% per year for delayed retirement up to age 70", () => {
+    expect(getSocialSecurityActuarialFactor(68)).toBeCloseTo(1.08, 4);
+    expect(getSocialSecurityActuarialFactor(69)).toBeCloseTo(1.16, 4);
+    expect(getSocialSecurityActuarialFactor(70)).toBeCloseTo(1.24, 4);
   });
 });

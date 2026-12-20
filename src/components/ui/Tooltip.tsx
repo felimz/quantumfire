@@ -12,12 +12,14 @@ import { HelpCircle } from "lucide-react";
  */
 interface TooltipProps {
   text: string;
+  label?: string;
 }
 
-const Tooltip: React.FC<TooltipProps> = ({ text }) => {
+const Tooltip: React.FC<TooltipProps> = ({ text, label }) => {
   const [isVisible, setIsVisible] = useState(false);
   const [coords, setCoords] = useState({ x: 0, y: 0 });
-  const triggerRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const tooltipId=React.useId();
 
   const handleMouseEnter = () => {
     if (triggerRef.current) {
@@ -57,7 +59,7 @@ const Tooltip: React.FC<TooltipProps> = ({ text }) => {
       <div
         className="fixed z-9999 w-56 p-2.5 rounded-lg bg-slate-800 border border-slate-700 text-[11px] leading-relaxed text-slate-300 shadow-xl shadow-black/80 pointer-events-none transform -translate-y-full animate-in fade-in zoom-in-95 duration-150"
         style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
-        role="tooltip"
+        role="tooltip" id={tooltipId}
       >
         {text}
         {/* Simple downward pointing arrow indicator */}
@@ -69,18 +71,23 @@ const Tooltip: React.FC<TooltipProps> = ({ text }) => {
   }
 
   return (
-    <span
+    <button type="button"
       ref={triggerRef}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="inline-flex items-center ml-1.5 cursor-help shrink-0"
+      onFocus={handleMouseEnter}
+      onBlur={handleMouseLeave}
+      onKeyDown={event=>{if(event.key==="Escape"&&isVisible){event.stopPropagation();setIsVisible(false);}}}
+      aria-label={label?`About ${label}`:"About this setting"}
+      aria-describedby={isVisible?tooltipId:undefined}
+      className="help-trigger"
     >
       <HelpCircle
         size={12}
         className={`transition-colors ${isVisible ? "text-slate-300" : "text-slate-600 hover:text-slate-400"}`}
       />
       {portal}
-    </span>
+    </button>
   );
 };
 
