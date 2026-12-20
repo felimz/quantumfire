@@ -2,14 +2,15 @@
  * Single-path simulator for the retirement model.
  *
  * Runs one timeline (deterministic or stochastic) from currentAge → deathAge,
- * tracking three account buckets (taxable, deferred, Roth), contributions,
+ * tracking taxable, deferred, Roth, HSA and cash balances, contributions,
  * withdrawals, and RMDs.
  */
 
+import { accountDistributions } from "./annualRecord";
 import { SimulationParams } from "../types";
 import { Rng,PathRandomStreams } from "./rng";
 import { assertValidRun, MAX_SIMULATIONS, MAX_RUN_BYTES, estimateRunBytes } from "../plan/scenario";
-import { AnnualLedger,prepareAnnualPeriod, ACCOUNT_NAMES, MONEY_TOLERANCE, type AccountBalances, type AnnualLedgerRecord } from "./ledger";
+import { AnnualLedger,prepareAnnualPeriod, MONEY_TOLERANCE, type AccountBalances, type AnnualLedgerRecord } from "./ledger";
 import { createTimeline,type AnnualPeriod } from "./timeline";
 import { prepareMarketTape, type MarketTape } from "./marketTape";
 import { freezeScenario } from "../plan/accountHistory";
@@ -19,15 +20,10 @@ import {AnnualSocialSecurity} from "./socialSecurity";
 import {planContributions, type ContributionPlan} from "./contributions";
 import type { RothHistory } from "./rothAccess";
 import type { HsaHistory } from "./hsaAccess";
-import { calculateAnnualTax, calculateWageWithholding, freezeOwnedAnnualTaxContext, createPlanningTaxContext, emptyIncome, type AnnualIncome, type AnnualTaxContext, type AnnualTaxResult } from "./annualTax";
-import { planAnnualFunding, commitAnnualFunding, tryAnnualCashFunding, type FundingPolicy } from "./cashFlow";
-import {
-  gaussianRandom,
-  poissonRandom,
-  getGeometricRate,
-} from "./math";
-import { generateCorrelatedShocks2D } from "./dependence";
-import {jointCorrelationFactor,correlateJointNormals,stationaryLogInflationMean} from "./jointMarket";
+import { calculateWageWithholding, freezeOwnedAnnualTaxContext, createPlanningTaxContext, emptyIncome, type AnnualIncome, type AnnualTaxContext, type AnnualTaxResult } from "./annualTax";
+import type { FundingPolicy } from "./cashFlow";
+import { prepareAnnualFunding } from "./annualFunding";
+import { prepareMarket } from "./annualMarket";
 import { getRMDDivisor } from "./rmd";
 import { TwoAssetHoldings,TwoAssetTaxableAccount,type AssetPositions,type AllocationRebalanceQuote } from "./assetAllocation";
 import {ScalarAnnualHoldings,AnnualTaxableHoldings} from "./annualHoldings";
@@ -42,33 +38,17 @@ import {
   VanguardDynamicSpending,
 } from "./spending";
 
-const defaultFixedSpending = new FixedRealSpending();
-const INVESTED_RETIREMENT_ACCOUNTS = ["deferred","roth","hsa"] as const;
 import { HealthEngine } from "./healthcare";
 import {
   CASH_BUFFER_REPLENISH_THRESHOLD,
   CASH_BUFFER_TARGET_YEARS,
 } from "./constants";
 
-export interface SimulationBuffers {
-  path: Float64Array;
-  salary: Float64Array;
-  annualContrib: Float64Array;
-  totalWithdrawal: Float64Array;
-  taxPaid: Float64Array;
-  annualInvestmentGain: Float64Array;
-  taxablePath: Float64Array;
-  deferredPath: Float64Array;
-  deferredEquityPath: Float64Array;
-  deferredBondPath: Float64Array;
-  rothPath: Float64Array;
-  hsaPath: Float64Array;
-  cashPath: Float64Array;
-  inflationPath: Float64Array;
-}
+import { createSimulationBuffers, type RunBuffers, type SimulationBuffers } from "./simulationBuffers";
+export type { RunBuffers, SimulationBuffers } from "./simulationBuffers";
 
-/** Monte Carlo retains wealth/CPI; detailed runs retain accounts and flows. */
-export type RunBuffers = Pick<SimulationBuffers, "path" | "inflationPath"> & Partial<Omit<SimulationBuffers, "path" | "inflationPath">>;
+const defaultFixedSpending = new FixedRealSpending();
+const INVESTED_RETIREMENT_ACCOUNTS = ["deferred","roth","hsa"] as const;
 
 export interface PathResult {
   isBankrupt: boolean;
@@ -99,12 +79,30 @@ export interface PathResult {
 }
 type RetirementHoldings=Record<"deferred"|"roth"|"hsa",Pick<TwoAssetHoldings,keyof TwoAssetHoldings> & {applyGrowth:(equity:number,bonds:number,sharedFactor?:number)=>void}>;
 
-// ── Helpers to eliminate duplicated patterns inside runPath ──
+interface PreparedPlan {
+  readonly params: SimulationParams;
+  readonly timeline: readonly AnnualPeriod[];
+  readonly trades: readonly { opening: Readonly<PreparedTradeDate>; closing: Readonly<PreparedTradeDate> }[];
+  readonly purchase: Readonly<PreparedTradeDate>;
+  readonly marketTape?: Readonly<MarketTape>;
+  readonly taxEstimates?: PlanTaxEstimates;
+  readonly targets: readonly number[];
+}
 
-
+interface RunnerState {
+  readonly random: PathRandomStreams;
+  readonly market: ReturnType<typeof prepareMarket>;
+  readonly retirementHoldings: RetirementHoldings;
+  readonly fundingPolicy: FundingPolicy;
+  readonly accountState?: AccountAccessState;
+  readonly summaryAccountState?: AccountAccessState;
+  readonly annualTaxable?: AnnualTaxableHoldings;
+  readonly planningTaxContext?: ReturnType<typeof createPlanningTaxContext>;
+}
 
 const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
-  params: SimulationParams,
+  plan: PreparedPlan,
+  state: RunnerState,
   isDeterministic: boolean = false,
   buffers?: TBuffers,
   simIndex: number = 0,
@@ -115,20 +113,14 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
   reusableSpending?: SpendingPolicy,
   reusableCopulaBuffer?: Float64Array,
   outResult?: PathResult,
-  marketTape?: Readonly<MarketTape>,
-  accountState?:AccountAccessState,
-  retirementHoldings?:RetirementHoldings,
-  preparedTimeline?:readonly AnnualPeriod[],
-  preparedTrades?:readonly {opening:Readonly<PreparedTradeDate>;closing:Readonly<PreparedTradeDate>}[],
-  preparedPurchase?:Readonly<PreparedTradeDate>,
-  preparedStreams?:PathRandomStreams,
-  preparedFundingPolicy?:FundingPolicy,
-  preparedAnnualTaxable?:AnnualTaxableHoldings,
-  preparedTaxContext?:ReturnType<typeof createPlanningTaxContext>,
-  planTaxEstimates?:PlanTaxEstimates,
 ): PathResult & TBuffers => {
+  const { params, timeline, trades: tradeCalendar, purchase, marketTape,
+    taxEstimates: planTaxEstimates, targets } = plan;
+  const initialEquityPct = targets[0];
+  const { random, market, fundingPolicy, retirementHoldings: holdings,
+    annualTaxable: preparedAnnualTaxable, planningTaxContext: preparedTaxContext } = state;
+  const accountState = buffers && !isDeterministic ? state.summaryAccountState : state.accountState;
   accountState?.restart();
-  const random=preparedStreams ?? new PathRandomStreams();
   if(!isDeterministic) random.resetPath(rng);
   const {
     currentAge,
@@ -145,8 +137,6 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     initialWithdrawalRate,
     withdrawalStrategy,
     spendingPolicy,
-    meanReturn,
-    volatility,
     taxRateIncome,
     taxRateCapGains,
     taxDragBrokerage,
@@ -186,22 +176,6 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     rothConversionAmount,
     rothConversionEndAge,
 
-    stochasticInflationEnabled,
-    inflationReversionSpeed,
-    inflationVolatility,
-
-    jumpDiffusionEnabled,
-    jumpIntensity,
-    jumpMean,
-    jumpVol,
-
-    copulaEnabled,
-    copulaTheta,
-
-    bondAllocation,
-    bondMeanReturn,
-    bondVolatility,
-    glidepathEnabled,
 
     advancedTaxEnabled,
     stepUpInBasisEnabled,
@@ -209,16 +183,8 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
 
     taxAwareBracketFill,
     taxAwareBracketCap,
-    proportionalWithdrawals,
   } = params;
 
-  // When glidepath is enabled, interpolate target equity ratio based on current age;
-  // when disabled, use static bondAllocation.
-  const initialEquityPct = glidepathEnabled
-    ? getGlidepathEquityRatio(currentAge, retirementAge, bondAllocation)
-    : 1 - bondAllocation;
-  const fundingPolicy=preparedFundingPolicy ?? {priorityCash:0,proportional:proportionalWithdrawals};
-  const purchase=preparedPurchase ?? openingTaxablePurchaseDate(params.taxablePurchaseYear,params.baseTaxYear,params.taxablePurchaseDate);
   // Imported opening cash is already invested at the opening boundary, with
   // full principal basis. It never receives the brokerage's legacy gain ratio.
   const openingTaxable=params.taxable+(cashBufferEnabled ? 0 : params.cashBuffer);
@@ -227,7 +193,6 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
   const taxableLots=preparedAnnualTaxable ?? reusableTracker ?? new TwoAssetTaxableAccount(openingTaxable,openingBasisRatio,purchase,initialEquityPct,params.brokeragePurchaseCostRate,params.brokerageSaleCostRate,true);
   if(preparedAnnualTaxable)preparedAnnualTaxable.restart(openingTaxable,openingBasisRatio,initialEquityPct);
   else if(reusableTracker) reusableTracker.reset(openingTaxable,openingBasisRatio,purchase,initialEquityPct,params.brokeragePurchaseCostRate,params.brokerageSaleCostRate,true);
-  const holdings=retirementHoldings ?? {deferred:new TwoAssetHoldings(params.deferred,initialEquityPct),roth:new TwoAssetHoldings(params.roth,initialEquityPct),hsa:new TwoAssetHoldings(params.hsa,initialEquityPct)};
   for(let i=0;i<INVESTED_RETIREMENT_ACCOUNTS.length;i++) {
     const account=INVESTED_RETIREMENT_ACCOUNTS[i];holdings[account].reset(params[account],initialEquityPct);
   }
@@ -255,22 +220,7 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
   // Data layout: values for a given year are contiguous (e.g. year 0 is 0 -> numSimulations-1)
 
   // If buffers are not provided (e.g., in unit tests), create a local set
-  const actualBuffers = buffers || {
-    path: new Float64Array(duration),
-    salary: new Float64Array(duration),
-    annualContrib: new Float64Array(duration),
-    totalWithdrawal: new Float64Array(duration),
-    taxPaid: new Float64Array(duration),
-    annualInvestmentGain: new Float64Array(duration),
-    taxablePath: new Float64Array(duration),
-    deferredPath: new Float64Array(duration),
-    deferredEquityPath: new Float64Array(duration),
-    deferredBondPath: new Float64Array(duration),
-    rothPath: new Float64Array(duration),
-    hsaPath: new Float64Array(duration),
-    cashPath: new Float64Array(duration),
-    inflationPath: new Float64Array(duration),
-  };
+  const actualBuffers: RunBuffers = buffers ?? createSimulationBuffers(duration);
 
   // Previous year's withdrawal for dynamic spending policies
   let previousNominalWithdrawal = 0;
@@ -283,46 +233,7 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
   let shortfallYears = 0;
   let firstDepletionAge: number | null = null;
 
-  // The modeled instrument has one return law across every account wrapper.
-  const deferredEqMean = meanReturn;
-  const deferredEqVol = volatility;
-
-  // Precomputed market parameters (computed once per path rather than every year)
-  let detDeferredEqFactor = 0;
-  let detBondFactor = 0;
-
-  let driftDeferredEq = 0;
-  let driftBond = 0;
-
-  if (isDeterministic) {
-    detDeferredEqFactor = getGeometricRate(deferredEqMean, deferredEqVol,
-      jumpDiffusionEnabled ? jumpIntensity : 0,jumpMean,jumpVol);
-    detBondFactor = getGeometricRate(bondMeanReturn, bondVolatility);
-  } else if (jumpDiffusionEnabled) {
-    const jumpCompensator =
-      jumpIntensity > 0
-        ? jumpIntensity * (Math.exp(jumpMean + 0.5 * jumpVol * jumpVol) - 1)
-        : 0;
-    const muEq = Math.log(1 + deferredEqMean) - jumpCompensator;
-    driftDeferredEq = muEq - 0.5 * (deferredEqVol * deferredEqVol);
-
-    const muBond = Math.log(1 + bondMeanReturn);
-    driftBond = muBond - 0.5 * (bondVolatility * bondVolatility);
-
-  } else {
-    driftDeferredEq =
-      Math.log(1 + deferredEqMean) - 0.5 * (deferredEqVol * deferredEqVol);
-    driftBond =
-      Math.log(1 + bondMeanReturn) - 0.5 * (bondVolatility * bondVolatility);
-  }
-
-  const copulaBuffer = reusableCopulaBuffer ?? new Float64Array(3);
-  const jointBuffer = copulaBuffer.length>=3 ? copulaBuffer : new Float64Array(3);
-  const jointMarket = !copulaEnabled;
-  const jointFactor = jointMarket ? jointCorrelationFactor(params.stockBondCorrelation,params.stockInflationCorrelation,params.bondInflationCorrelation) : undefined;
-  const logInflationMean = stochasticInflationEnabled
-    ? stationaryLogInflationMean(inflationRate,inflationReversionSpeed,inflationVolatility) : 0;
-  let logInflationState = Math.log1p(inflationRate);
+  market.restart(reusableCopulaBuffer);
 
   // Initialize or reset HealthEngine (determines if and when LTC shock hits this path)
   let healthEngine: HealthEngine;
@@ -370,7 +281,6 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
 
   // Each snapshot is an opening boundary; exactly one reconciled record lies
   // between successive snapshots. Salary/contributions are externally funded.
-  const timeline = preparedTimeline ?? createTimeline(currentAge, deathAge, params.baseTaxYear);
   const annualRecords: PathResult["annualRecords"] = !buffers || isDeterministic ? [] : undefined;
   let lossCarry = { shortTerm: 0, longTerm: 0 };
   let priorEquityReturn = 0;
@@ -389,16 +299,19 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     ledger.transfer("cash","taxable",surplus,"rebalance");
     if(cost>0) ledger.external("taxable",-cost,"fee");
   };
+  const syncAccount = (account: RetirementHoldings["roth"], balance: number) => {
+    const change = balance - account.getTotalValue();
+    if (change > 0) account.contribute(change, currentEquityTarget);
+    else if (change < 0) account.withdraw(-change, currentEquityTarget);
+  };
   const sync = (ledger: AnnualLedger) => {
-    for(let i=0;i<INVESTED_RETIREMENT_ACCOUNTS.length;i++) {
-      const account=INVESTED_RETIREMENT_ACCOUNTS[i];
-      const change=ledger.balance(account)-holdings[account].getTotalValue();
-      if(change>0) holdings[account].contribute(change,currentEquityTarget);
-      else if(change<0) holdings[account].withdraw(-change,currentEquityTarget);
-    }
+    syncAccount(holdings.deferred, ledger.balance("deferred"));
+    syncAccount(holdings.roth, ledger.balance("roth"));
+    syncAccount(holdings.hsa, ledger.balance("hsa"));
     taxable = taxableLots.getTotalValue();
     roth = ledger.balance("roth"); hsa = ledger.balance("hsa"); cashBuffer = ledger.balance("cash");
   };
+  const funding = prepareAnnualFunding(params, taxableLots, fundingPolicy, accountState, planTaxEstimates, !!annualRecords);
   let periodLedger:AnnualLedger|undefined;
 
   for (let year = 0; year < duration; year++) {
@@ -425,9 +338,9 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     actualBuffers.inflationPath[idx] = cumulativeInflation;
     if (totalNetWorthStart <= MONEY_TOLERANCE && firstDepletionAge === null) firstDepletionAge = age;
     if (year === duration - 1) break;
-    const trades=preparedTrades?.[year] ?? {opening:prepareTradeDate(`${timeline[year].taxYear}-01-01`),closing:prepareTradeDate(`${timeline[year].taxYear}-12-31`)};
+    const trades = tradeCalendar[year];
 
-    currentEquityTarget=glidepathEnabled ? getGlidepathEquityRatio(age,retirementAge,bondAllocation) : 1-bondAllocation;
+    currentEquityTarget=targets[year];
     taxableLots.setTargetEquity(currentEquityTarget);
     const openingPositions=annualRecords ? positions() : undefined;
     if(periodLedger) periodLedger.restart(timeline[year],balances(),cumulativeInflation);
@@ -530,27 +443,11 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     const fill = retired && taxAwareBracketFill && age <= rothConversionEndAge;
     const fixedBudget = rothConversionEnabled && age <= rothConversionEndAge ? rothConversionAmount * cumulativeInflation : 0;
     const conversionBudget = fill && !rothConversionEnabled ? ledger.balance("deferred") : fixedBudget;
-    const fundingAccess=accountState?.atBoundary(ledger.balances(),taxYear,"opening");
-    const required=retirementSpend+healthNeed-directHsaMedical;
-    // Benefits and RMDs can cover both spending and tax without an investment
-    // withdrawal. Verify the full return before bypassing trial-plan creation.
-    // Commit the zero sale to preserve basis rounding and the dated boundary.
-    let initialSettlement=!annualRecords && advancedTaxEnabled && !taxableLots.hasRecognizedLoss() &&
-      (conversionBudget===0 || (fundingAccess?.conversionAvailable ?? ledger.balance("deferred"))===0)
-      ? tryAnnualCashFunding(ledger,taxableLots,income,taxContext,required,fundingPolicy,trades.opening) : undefined;
-    let decision:ReturnType<typeof planAnnualFunding>|undefined;
-    if(!initialSettlement) {
-      decision = planAnnualFunding(ledger, taxableLots, income, taxContext, 0, required,
-        fundingPolicy, conversionBudget, fill ? taxAwareBracketCap * cumulativeInflation : null,
-        fundingAccess,trades.opening,params.taxCalculation,planTaxEstimates);
-      initialSettlement = commitAnnualFunding(ledger, decision, 0);
-    }
+    const required = retirementSpend + healthNeed - directHsaMedical;
+    const initialSettlement = funding.open(ledger, income, taxContext, required,
+      conversionBudget, fill ? taxAwareBracketCap * cumulativeInflation : null, trades.opening);
+    const decision = funding.openingPlan;
     income = initialSettlement.income;
-    // These are the only income components that may change after opening
-    // funding. Reuse its complete return when the actual amounts are unchanged.
-    const openingShortTermGains=income.shortTermGains,openingLongTermGains=income.longTermGains;
-    const openingQualifiedDividends=income.qualifiedDividends,openingInterest=income.interest;
-    let paid = initialSettlement.paid;
     prevYearNominalWithdrawal = rmd + directHsaMedical + initialSettlement.grossWithdrawal - Math.min(priorityIncome, decision?.solution.plan.sources.cash ?? initialSettlement.grossWithdrawal);
     const annualBudget=ledger.consumeAnnualBudget(qualifiedHealth-directHsaMedical,healthNeed-qualifiedHealth,retirementSpend,accountState!==undefined);
     accountState?.recordUnreimbursedMedical(annualBudget.qualifiedFunded,taxYear);
@@ -572,102 +469,52 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     // remaining dollar before applying this period's market return.
     investSurplus(ledger,trades.opening);
     sync(ledger);
-    const beforeReturns = balances();
+    // Keep the five starting balances in scalars. The detailed ledger still
+    // records one return per account in the same summation order.
+    const startTaxable = taxable, startDeferred = holdings.deferred.getTotalValue();
+    const startRoth = roth, startHsa = hsa, startCash = cashBuffer;
     const preReturnPositions=annualRecords ? positions() : undefined;
     const taxableIncomeBase=params.taxableEquityYield>0||params.taxableBondYield>0?taxableLots.positions():null;
-    let deferredEqGrowthFactor: number;
-      const suppliedMarket = marketTape?.periods[year];
-      if(!isDeterministic && !suppliedMarket) random.prepareYear(year);
-      let zEquity=0,zBond=0,zInflation=0;
-      if(!isDeterministic && !suppliedMarket) {
-        zInflation=gaussianRandom(0,1,random.inflation);
-        if(jointFactor) {
-          // Component draws do not depend on whether inflation/care is enabled.
-          // A policy toggle cannot change an unrelated equity/bond sequence.
-          correlateJointNormals(jointFactor,gaussianRandom(0,1,random.diffusion),gaussianRandom(0,1,random.diffusion),
-            zInflation,jointBuffer);
-          zEquity=jointBuffer[0];zBond=jointBuffer[1];zInflation=jointBuffer[2];
-        } else if(copulaEnabled) {
-          generateCorrelatedShocks2D(copulaTheta,random.copula,copulaBuffer);
-          zEquity=copulaBuffer[0];zBond=copulaBuffer[1];
-        } else {
-          zEquity=gaussianRandom(0,1,random.diffusion);zBond=gaussianRandom(0,1,random.diffusion);
-        }
-      }
-      if (suppliedMarket) {
-        currentInflationRate = suppliedMarket.inflationRate;
-      } else if (isDeterministic || !stochasticInflationEnabled) {
-        currentInflationRate = inflationRate;
-      } else {
-        logInflationState=logInflationMean+(1-inflationReversionSpeed)*(logInflationState-logInflationMean)+inflationVolatility*zInflation;
-        currentInflationRate=Math.expm1(logInflationState);
-      }
+    const suppliedMarket = marketTape?.periods[year];
+    const movement = market.advance(year, isDeterministic, suppliedMarket);
+    const deferredEqGrowthFactor = movement.equityFactor;
+    const deferredBondGrowthFactor = movement.bondFactor;
+    currentInflationRate = movement.inflationRate;
+    cumulativeInflation *= 1 + currentInflationRate;
 
-      // Discrete Jump Component (drawn once per period across all equity buckets)
-      let equityJumpShock = 0;
-      if (!isDeterministic && !suppliedMarket && jumpDiffusionEnabled && jumpIntensity > 0) {
-        const numJumps = poissonRandom(jumpIntensity, random.jumpCount);
-        for (let i = 0; i < numJumps; i++) {
-          equityJumpShock += gaussianRandom(jumpMean, jumpVol, random.jumpSize);
-        }
-      }
+    // Baseline medical expenses and optional care costs share the selected
+    // medical inflation assumption, independently of either feature toggle.
+    cumulativeHealthcareInflation *= 1 + healthcareInflationRate;
 
-      let deferredBondGrowthFactor: number;
+    const feeFactor=1-params.annualFundFee;
+    const netEquityFactor=deferredEqGrowthFactor*feeFactor,netBondFactor=deferredBondGrowthFactor*feeFactor;
+    const netTaxableGrowth = Math.max(
+      0,
+      netEquityFactor - taxDragBrokerage,
+    );
 
-      if (suppliedMarket) {
-        deferredEqGrowthFactor = 1 + suppliedMarket.equityReturn;
-        deferredBondGrowthFactor = 1 + suppliedMarket.bondReturn;
-      } else if (isDeterministic) {
-        deferredEqGrowthFactor = detDeferredEqFactor;
-        deferredBondGrowthFactor = detBondFactor;
-      } else if (jumpDiffusionEnabled) {
-        deferredEqGrowthFactor = Math.exp(
-          driftDeferredEq + deferredEqVol * zEquity + equityJumpShock,
-        );
-        deferredBondGrowthFactor = Math.exp(
-          driftBond + bondVolatility * zBond,
-        );
-      } else {
-        deferredEqGrowthFactor = Math.exp(
-          driftDeferredEq + deferredEqVol * zEquity,
-        );
-        deferredBondGrowthFactor = Math.exp(
-          driftBond + bondVolatility * zBond,
-        );
-      }
-      cumulativeInflation *= 1 + currentInflationRate;
-
-      // Baseline medical expenses and optional care costs share the selected
-      // medical inflation assumption, independently of either feature toggle.
-      cumulativeHealthcareInflation *= 1 + healthcareInflationRate;
-
-      const feeFactor=1-params.annualFundFee;
-      const netEquityFactor=deferredEqGrowthFactor*feeFactor,netBondFactor=deferredBondGrowthFactor*feeFactor;
-      const netTaxableGrowth = Math.max(
-        0,
-        netEquityFactor - taxDragBrokerage,
-      );
-
-      taxableLots.applyMarketGrowth(netTaxableGrowth,Math.max(0,netBondFactor-taxDragBrokerage), trades.closing);
-      if(taxableIncomeBase) {
-        const distribution=taxableLots.reinvestAnnualIncome(taxableIncomeBase.equity*params.taxableEquityYield,taxableIncomeBase.bonds*params.taxableBondYield,trades.closing);
-        income.qualifiedDividends+=distribution.qualifiedDividends;income.interest+=distribution.bondInterest;
-      }
-      taxable = taxableLots.getTotalValue();
-      const retirementGrowthFactor=currentEquityTarget*netEquityFactor+(1-currentEquityTarget)*netBondFactor;
-      for(let i=0;i<INVESTED_RETIREMENT_ACCOUNTS.length;i++) holdings[INVESTED_RETIREMENT_ACCOUNTS[i]].applyGrowth(netEquityFactor,netBondFactor,retirementGrowthFactor);
-      roth=holdings.roth.getTotalValue();hsa=holdings.hsa.getTotalValue();
-      cashBuffer *= 1 + (suppliedMarket?.cashInterestRate ?? cashBufferTargetYield);
-
-
-    const afterReturns = balances();
-    for (let i=0;i<ACCOUNT_NAMES.length;i++) {
-      const account=ACCOUNT_NAMES[i];ledger.investmentReturn(account, afterReturns[account] - beforeReturns[account]);
+    taxableLots.applyMarketGrowth(netTaxableGrowth,Math.max(0,netBondFactor-taxDragBrokerage), trades.closing);
+    if(taxableIncomeBase) {
+      const distribution=taxableLots.reinvestAnnualIncome(taxableIncomeBase.equity*params.taxableEquityYield,taxableIncomeBase.bonds*params.taxableBondYield,trades.closing);
+      income.qualifiedDividends+=distribution.qualifiedDividends;income.interest+=distribution.bondInterest;
     }
-    income.interest += Math.max(0, afterReturns.cash - beforeReturns.cash);
+    taxable = taxableLots.getTotalValue();
+    const retirementGrowthFactor=currentEquityTarget*netEquityFactor+(1-currentEquityTarget)*netBondFactor;
+    holdings.deferred.applyGrowth(netEquityFactor, netBondFactor, retirementGrowthFactor);
+    holdings.roth.applyGrowth(netEquityFactor, netBondFactor, retirementGrowthFactor);
+    holdings.hsa.applyGrowth(netEquityFactor, netBondFactor, retirementGrowthFactor);
+    roth=holdings.roth.getTotalValue();hsa=holdings.hsa.getTotalValue();
+    cashBuffer *= 1 + (suppliedMarket?.cashInterestRate ?? cashBufferTargetYield);
+
+    ledger.investmentReturn("taxable", taxable - startTaxable);
+    ledger.investmentReturn("deferred", holdings.deferred.getTotalValue() - startDeferred);
+    ledger.investmentReturn("roth", roth - startRoth);
+    ledger.investmentReturn("hsa", hsa - startHsa);
+    ledger.investmentReturn("cash", cashBuffer - startCash);
+    income.interest += Math.max(0, cashBuffer - startCash);
     let taxableRebalance:Readonly<AllocationRebalanceQuote>|null=null,retirementRebalanceTurnover=0;
     const closingTarget=year<duration-2
-      ? glidepathEnabled ? getGlidepathEquityRatio(age+1,retirementAge,bondAllocation) : 1-bondAllocation
+      ? targets[year + 1]
       : currentEquityTarget;
     if(year<duration-2) {
       // Rebalance after consumption/returns, before funding the resulting tax.
@@ -676,36 +523,14 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
       if(taxableRebalance.transactionCost>0) ledger.external("taxable",-taxableRebalance.transactionCost,"fee");
       income.shortTermGains+=taxableRebalance.sale.shortTermGains;
       income.longTermGains+=taxableRebalance.sale.longTermGains;
-      for(let i=0;i<INVESTED_RETIREMENT_ACCOUNTS.length;i++) retirementRebalanceTurnover+=holdings[INVESTED_RETIREMENT_ACCOUNTS[i]].rebalance(closingTarget);
+      retirementRebalanceTurnover = holdings.deferred.rebalance(closingTarget)
+        + holdings.roth.rebalance(closingTarget) + holdings.hsa.rebalance(closingTarget);
       currentEquityTarget=closingTarget;
     }
-    // End-of-period interest and funding sales settle against the original
-    // annual income/carry context, including taxes already paid at the opening.
-    if (taxableLots.hasRecognizedLoss()) {
-      const loss = taxableLots.sellForCash(0, "HIFO", trades.closing);
-      income.shortTermGains += loss.shortTermGains; income.longTermGains += loss.longTermGains;
-    }
-    const closingTax = income.shortTermGains===openingShortTermGains && income.longTermGains===openingLongTermGains &&
-      income.qualifiedDividends===openingQualifiedDividends && income.interest===openingInterest
-      ? initialSettlement.tax : calculateAnnualTax(income, taxContext);
-    const closingTaxDue = closingTax.portfolioSettlement - paid;
-    let finalSettlement: ReturnType<typeof commitAnnualFunding>;
-    let closingSolverIterations = 0;
-    let closingPlan:ReturnType<typeof planAnnualFunding>|undefined;
-    if (closingTaxDue <= ledger.balance("cash")) {
-      // Cash payment/refund creates no additional taxable income. This is the
-      // exact annual liability, so no investment sale curve or root is needed.
-      if (closingTaxDue !== 0) ledger.external("cash", -closingTaxDue, "tax");
-      finalSettlement = { income, tax: closingTax, paid: paid + closingTaxDue, grossWithdrawal: Math.max(0, closingTaxDue) };
-    } else {
-      fundingPolicy.priorityCash=ledger.balance("cash");
-      const finalDecision = planAnnualFunding(ledger, taxableLots, income, taxContext, paid, 0, fundingPolicy,0,null,
-        accountState?.atBoundary(ledger.balances(),taxYear,"closing"),trades.closing,params.taxCalculation,planTaxEstimates);
-      closingPlan=finalDecision;
-      finalSettlement = commitAnnualFunding(ledger, finalDecision, paid);
-      closingSolverIterations = finalDecision.solution.iterations;
-    }
-    income = finalSettlement.income; paid = finalSettlement.paid;
+    const finalSettlement = funding.close(ledger, income, taxContext, initialSettlement, trades.closing);
+    const closingPlan = funding.closingPlan;
+    const paid = finalSettlement.paid;
+    income = finalSettlement.income;
     prevYearNominalWithdrawal += finalSettlement.grossWithdrawal;
     lossCarry = finalSettlement.tax.carryforward;
     ledger.recordTax(finalSettlement.tax.totalTax, taxContext.withholding, paid);
@@ -720,9 +545,7 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
     totalRealPortfolioTax += initialSettlement.paid / record.openingPriceIndex + (paid - initialSettlement.paid) / record.closingPriceIndex;
     if (deferredEqGrowthFactor - 1 <= -0.15) marketCrashes++;
     if (annualRecords) {
-      const detailedDecision=decision!;
-      const r1=detailedDecision.solution.plan.accountQuote?.roth,r2=closingPlan?.solution.plan.accountQuote?.roth;
-      const rothGross=detailedDecision.solution.plan.sources.roth+(closingPlan?.solution.plan.sources.roth ?? 0);
+      const detailedDecision = decision!;
       annualRecords.push({ ...detailedRecord!, income, tax: finalSettlement.tax, taxContext, deferredRollover,
       fundCostsNominal:Object.values(preReturnPositions!).reduce((sum,p)=>sum+(p.equity*deferredEqGrowthFactor+p.bonds*deferredBondGrowthFactor)*params.annualFundFee,0),
       contributions,
@@ -730,17 +553,12 @@ const runPathUnchecked = <TBuffers extends RunBuffers = SimulationBuffers>(
         essentialFloorReal:retired ? params.essentialSpendingFloorAnnual : 0,essentialShortfallReal},
       equityMarketReturn: deferredEqGrowthFactor - 1, bondMarketReturn: deferredBondGrowthFactor - 1, inflationRate: currentInflationRate,
       cashInterestRate: cashBufferEnabled ? suppliedMarket?.cashInterestRate ?? cashBufferTargetYield : 0, sourceMarketYear: suppliedMarket?.sourceYear ?? null,
-      accountDistributions:{rothGross,rothRegularBasis:(r1?.regularBasis ?? 0)+(r2?.regularBasis ?? 0),
-        rothTaxableConversionBasis:(r1?.taxableConversionBasis ?? 0)+(r2?.taxableConversionBasis ?? 0),
-        rothNontaxableConversionBasis:(r1?.nontaxableConversionBasis ?? 0)+(r2?.nontaxableConversionBasis ?? 0),
-        rothEarnings:(r1?.earnings ?? 0)+(r2?.earnings ?? 0),rothQualified:(r1?.qualified ? r1.gross : 0)+(r2?.qualified ? r2.gross : 0),
-        rothLegacyTaxFree:accountState ? 0 : rothGross,hsaGross:directHsaMedical+detailedDecision.solution.plan.sources.hsa+(closingPlan?.solution.plan.sources.hsa ?? 0),
-        hsaQualified:income.hsaQualified,hsaNonmedical:income.hsaNonmedical},
-      allocation:{policy:"proportionalByAccount",targetEquity:glidepathEnabled ? getGlidepathEquityRatio(age,retirementAge,bondAllocation) : 1-bondAllocation,
+      accountDistributions: accountDistributions(detailedDecision, closingPlan, income, directHsaMedical, !!accountState),
+      allocation:{policy:"proportionalByAccount",targetEquity:targets[year],
         closingTargetEquity:closingTarget,opening:openingPositions!,preReturn:preReturnPositions!,closing:positions(),taxableRebalance,retirementRebalanceTurnover},
       conversion: detailedDecision.conversion,
       capOverride: detailedDecision.capOverride ?? (fill && finalSettlement.tax.taxableOrdinary > taxAwareBracketCap * ledger.openingPriceIndex + MONEY_TOLERANCE ? "post-decision-income" : null),
-      solverIterations: detailedDecision.solution.iterations + closingSolverIterations });
+      solverIterations: detailedDecision.solution.iterations + (closingPlan?.solution.iterations ?? 0) });
     }
     prevYearNominalTaxPaid = paid;
     prevYearNominalInvestmentGain = record.investmentGain;
@@ -828,7 +646,12 @@ export function createPathRunner(params: SimulationParams, options: { marketTape
   const fundingPolicy:FundingPolicy={priorityCash:0,proportional:snapshot.proportionalWithdrawals};
   const accountState=snapshot.accountAccessMode==="historyBased" ? new AccountAccessState(snapshot) : undefined;
   const summaryAccountState=snapshot.accountAccessMode==="historyBased" && snapshot.taxCalculation==="automatic" ? new AccountAccessState(snapshot,true) : accountState;
-  const initialTarget=snapshot.glidepathEnabled ? getGlidepathEquityRatio(snapshot.currentAge,snapshot.retirementAge,snapshot.bondAllocation) : 1-snapshot.bondAllocation;
+  // Targets are identical for every path, including the opening snapshot of a zero-year plan.
+  const targets = Object.freeze(Array.from({ length: duration }, (_, year) =>
+    snapshot.glidepathEnabled
+      ? getGlidepathEquityRatio(snapshot.currentAge + year, snapshot.retirementAge, snapshot.bondAllocation)
+      : 1 - snapshot.bondAllocation));
+  const initialTarget = targets[0];
   const automatic=snapshot.taxCalculation==="automatic" && snapshot.brokeragePurchaseCostRate===0 && snapshot.brokerageSaleCostRate===0;
   const Holdings=snapshot.taxCalculation==="automatic"?ScalarAnnualHoldings:TwoAssetHoldings;
   const retirementHoldings={deferred:new Holdings(snapshot.deferred,initialTarget),roth:new Holdings(snapshot.roth,initialTarget),hsa:new Holdings(snapshot.hsa,initialTarget)};
@@ -838,6 +661,11 @@ export function createPathRunner(params: SimulationParams, options: { marketTape
   const timeline=Object.freeze(createTimeline(snapshot.currentAge,snapshot.deathAge,snapshot.baseTaxYear).map(prepareAnnualPeriod));
   const trades=Object.freeze(timeline.map(period=>Object.freeze({opening:prepareTradeDate(`${period.taxYear}-01-01`),closing:prepareTradeDate(`${period.taxYear}-12-31`)})));
   const purchase=openingTaxablePurchaseDate(snapshot.taxablePurchaseYear,snapshot.baseTaxYear,snapshot.taxablePurchaseDate);
+  const plan: PreparedPlan = Object.freeze({ params: snapshot, timeline, trades, purchase, marketTape, taxEstimates, targets });
+  const state: RunnerState = {
+    random, market: prepareMarket(snapshot, random), fundingPolicy, retirementHoldings,
+    accountState, summaryAccountState, annualTaxable, planningTaxContext,
+  };
   return <TBuffers extends RunBuffers = SimulationBuffers>(
     isDeterministic = false, buffers?: TBuffers, simIndex = 0, numSimulations = 1,
     rng?: Rng, reusableTracker?: TwoAssetTaxableAccount, reusableHealth?: HealthEngine,
@@ -856,7 +684,8 @@ export function createPathRunner(params: SimulationParams, options: { marketTape
       }
       if (estimateRunBytes(snapshot, numSimulations, arrays.length) > MAX_RUN_BYTES) throw new Error("Path buffers exceed run memory budget");
     }
-    return runPathUnchecked(snapshot, isDeterministic, buffers, simIndex, numSimulations, rng, reusableTracker, reusableHealth, reusableSpending, reusableCopulaBuffer, outResult, marketTape,buffers&&!isDeterministic?summaryAccountState:accountState,retirementHoldings,timeline,trades,purchase,random,fundingPolicy,annualTaxable,planningTaxContext,taxEstimates);
+    return runPathUnchecked(plan, state, isDeterministic, buffers, simIndex, numSimulations,
+      rng, reusableTracker, reusableHealth, reusableSpending, reusableCopulaBuffer, outResult);
   };
 }
 

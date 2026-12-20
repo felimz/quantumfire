@@ -1,3 +1,16 @@
+/**
+ * Linearly interpolate a percentile from a sorted array.
+ * Matches NumPy's default "linear" method for smooth results at any N.
+ */
+export const interpolatePercentile = (sorted: Float64Array, p: number): number => {
+  const n = sorted.length;
+  const idx = p * (n - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.min(lo + 1, n - 1);
+  const frac = idx - lo;
+  return sorted[lo] + frac * (sorted[hi] - sorted[lo]);
+};
+
 export interface SuccessInterval {
   method: "wilson";
   confidenceLevel: 0.95;
@@ -29,10 +42,7 @@ export function pairedSuccessDifference(improves:number,worsens:number,trials:nu
 export function distributionSummary(values: Float64Array): import("../types").DistributionSummary {
   if (!values.length || values.some(value => !Number.isFinite(value))) throw new Error("Distribution requires finite observations");
   const sorted = values.slice().sort();
-  const quantile = (p: number) => {
-    const index = p * (sorted.length - 1), lower = Math.floor(index), fraction = index - lower;
-    return sorted[lower] + fraction * (sorted[Math.min(lower + 1, sorted.length - 1)] - sorted[lower]);
-  };
+  const quantile = (p: number) => interpolatePercentile(sorted, p);
   let sum = 0;
   for (const value of values) sum += value;
   return { p5: quantile(0.05), p10: quantile(0.1), p25: quantile(0.25), median: quantile(0.5), mean: sum / values.length,

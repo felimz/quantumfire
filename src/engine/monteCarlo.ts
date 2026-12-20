@@ -5,9 +5,9 @@
  * then aggregates percentile statistics per year.
  */
 
-import { SimulationParams, MonteCarloResult, YearResult, SelectedPathDetails } from "../types";
+import { SimulationParams, MonteCarloResult } from "../types";
 import { createPathRunner } from "./simulation";
-import { getSurvivalProbability, supportsSurvivalReference, SURVIVAL_REFERENCE_ID } from "./mortality";
+import { supportsSurvivalReference, SURVIVAL_REFERENCE_ID } from "./mortality";
 import { createSeed, Mulberry32Rng, pathSeedAt,RNG_VERSION } from "./rng";
 import {collectMonteCarloSamples,validateMonteCarloSamples,type MonteCarloSamples} from "./monteCarloSamples";
 import { assertValidRun, parameterHash, SCENARIO_VERSION,MODEL_VERSION } from "../plan/scenario";
@@ -16,7 +16,8 @@ import { successInterval, distributionSummary } from "./statistics";
 import { prepareMarketTape, marketProvenance, type MarketTape } from "./marketTape";
 import { freezeScenario } from "../plan/accountHistory";
 import {BUILD_IDENTITY,ASSUMPTION_SPEC_ID,executionArtifact} from "../plan/buildIdentity";
-import {MONEY_TOLERANCE} from "./ledger";
+import { summarizeYears, selectTerminalPaths } from "./projection";
+import { createSimulationBuffers } from "./simulationBuffers";
 
 export interface MonteCarloProfile {
   version:"production-phases-v1";
@@ -25,55 +26,6 @@ export interface MonteCarloProfile {
   phasesMs:Record<string,number>;totalMs:number;
 }
 export interface MonteCarloOptions {marketTape?:MarketTape;onProfile?:(profile:MonteCarloProfile)=>void}
-
-/**
- * Linearly interpolate a percentile from a sorted array.
- * Matches NumPy's default "linear" method for smooth results at any N.
- */
-const interpolatePercentile = (sorted: Float64Array, p: number): number => {
-  const n = sorted.length;
-  const idx = p * (n - 1);
-  const lo = Math.floor(idx);
-  const hi = Math.min(lo + 1, n - 1);
-  const frac = idx - lo;
-  return sorted[lo] + frac * (sorted[hi] - sorted[lo]);
-};
-
-const getPercentiles = (arr: Float64Array, sortBuffer: Float64Array, priceIndices:Float64Array) => {
-  sortBuffer.set(arr);
-  sortBuffer.sort();
-
-  // Use the ledger's nominal one-cent depletion tolerance. Pair each unsorted
-  // real wealth observation with its own CPI, rather than counting float dust.
-  let survivors = 0;
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] > MONEY_TOLERANCE / priceIndices[i]) survivors++;
-  }
-
-  return {
-    p5: interpolatePercentile(sortBuffer, 0.05),
-    p10: interpolatePercentile(sortBuffer, 0.1),
-    p25: interpolatePercentile(sortBuffer, 0.25),
-    median: interpolatePercentile(sortBuffer, 0.5),
-    p75: interpolatePercentile(sortBuffer, 0.75),
-    p90: interpolatePercentile(sortBuffer, 0.9),
-    p95: interpolatePercentile(sortBuffer, 0.95),
-    survivors,
-  };
-};
-
-const getAverage = (arr: Float64Array) => {
-  if (arr.length === 0) return 0;
-  let sum = 0;
-  // Loop unrolling for sum
-  const len = arr.length;
-  let i = 0;
-  for (; i <= len - 4; i += 4) {
-    sum += arr[i] + arr[i + 1] + arr[i + 2] + arr[i + 3];
-  }
-  for (; i < len; i++) sum += arr[i];
-  return sum / len;
-};
 
 const runMonteCarloCore = (
   inputParams: SimulationParams,
@@ -104,123 +56,17 @@ const runMonteCarloCore = (
   const survivalReferenceAvailable = supportsSurvivalReference(params.currentAge,params.deathAge);
 
   // 3. Run Deterministic (Baseline) in isolation using 1 size buffer
-  const detBuffers = {
-    path: new Float64Array(duration),
-    salary: new Float64Array(duration),
-    annualContrib: new Float64Array(duration),
-    totalWithdrawal: new Float64Array(duration),
-    taxPaid: new Float64Array(duration),
-    annualInvestmentGain: new Float64Array(duration),
-    taxablePath: new Float64Array(duration),
-    deferredPath: new Float64Array(duration),
-    deferredEquityPath: new Float64Array(duration),
-    deferredBondPath: new Float64Array(duration),
-    rothPath: new Float64Array(duration),
-    hsaPath: new Float64Array(duration),
-    cashPath: new Float64Array(duration),
-    inflationPath: new Float64Array(duration),
-  };
+  const detBuffers = createSimulationBuffers(duration);
   const baseline=runValidatedPath(true,detBuffers);
   const deterministicEstateApproximation=baseline.estateValue;
   const baselineRecords=baseline.annualRecords!;
   mark("baseline");
 
-  // 4. Aggregate Data transversally via zero-cost subarrays
-  const data: YearResult[] = [];
-  const sortBuffer = new Float64Array(numSimulations);
-
-  let cumulativeMortalityWeightedFailuresPerYear = 0;
-  let cumulativeFailures = 0;
-
-  for (let year = 0; year < duration; year++) {
-    const age = params.currentAge + year;
-
-    // Slice out the continuous block representing all simulations for THIS year
-    const startIdx = year * numSimulations;
-    const endIdx = startIdx + numSimulations;
-
-    const yearWealth = buffers.path.subarray(startIdx, endIdx);
-    const wealthStats = getPercentiles(yearWealth, sortBuffer, buffers.inflationPath.subarray(startIdx,endIdx));
-    const averageWealth = getAverage(yearWealth);
-    const failuresThisYear = failuresByAge[year];
-    cumulativeFailures += failuresThisYear;
-    const survivalProb = survivalReferenceAvailable ? getSurvivalProbability(params.currentAge, age) : 1;
-
-    cumulativeMortalityWeightedFailuresPerYear +=
-      failuresThisYear * survivalProb;
-
-    const positiveWealthRate = (wealthStats.survivors / numSimulations) * 100;
-    const adequacyThroughRate = (numSimulations - cumulativeFailures) / numSimulations * 100;
-    const mortalityWeightedSuccessRate =
-      ((numSimulations - cumulativeMortalityWeightedFailuresPerYear) /
-        numSimulations) *
-      100;
-
-    data.push({
-      age,
-      p5: wealthStats.p5,
-      p10: wealthStats.p10,
-      p25: wealthStats.p25,
-      median: wealthStats.median,
-      average: averageWealth,
-      p75: wealthStats.p75,
-      p90: wealthStats.p90,
-      p95: wealthStats.p95,
-      deterministic: detBuffers.path[year],
-
-      detTaxable: detBuffers.taxablePath[year],
-      detDeferred: detBuffers.deferredPath[year],
-      detRoth: detBuffers.rothPath[year],
-      detHsa: detBuffers.hsaPath[year],
-      detCash: detBuffers.cashPath[year],
-      detInflationMultiplier: detBuffers.inflationPath[year],
-
-      survivalRate: positiveWealthRate, // Legacy alias; never label this as adequacy.
-      positiveWealthRate,
-      adequacyThroughRate,
-      mortalityWeightedSuccessRate: survivalReferenceAvailable ? mortalityWeightedSuccessRate : undefined,
-    });
-  }
-
+  const { data, sortBytes } = summarizeYears(params, samples, detBuffers, survivalReferenceAvailable);
   const lastYearData = data[data.length - 1];
   mark("marginalAggregation");
 
-  // --- 4. Extract Scrubber Percentile Paths ---
-  // Reconstruct longitudinal paths from the transverse strided arrays for the 99 target paths
-  // 1st step: reconstruct the final terminal balances to sort
-  const finalYearOffset = (duration - 1) * numSimulations;
-  const terminalWealths = buffers.path.subarray(
-    finalYearOffset,
-    finalYearOffset + numSimulations,
-  );
-
-  // Select one actual order-statistic path. Ties use path ID, never a synthetic
-  // cohort average. Selection and interpolation of marginal quantiles differ.
-  const sortedIndices = new Int32Array(numSimulations);
-  for (let i = 0; i < numSimulations; i++) sortedIndices[i] = i;
-  sortedIndices.sort((a, b) => terminalWealths[a] - terminalWealths[b] || a - b);
-  const percentilePaths: Record<number, number[]> = {};
-  const percentileDetails: Record<number, SelectedPathDetails> = {};
-  for (let p = 1; p <= 99; p++) {
-    const rank = Math.round((numSimulations - 1) * p / 100);
-    const id = sortedIndices[rank];
-    const wealth = Array.from({ length: duration }, (_, year) => buffers.path[year * numSimulations + id]);
-    let peak = 0, maxDrawdown = 0;
-    for (const value of wealth) {
-      peak = Math.max(peak, value);
-      if (peak > 0) maxDrawdown = Math.max(maxDrawdown, (peak - value) / peak);
-    }
-    const closingIndex = buffers.inflationPath[(duration - 1) * numSimulations + id];
-    percentilePaths[p] = wealth;
-    percentileDetails[p] = {
-      pathId: id, pathSeed: pathSeeds[id], rank: rank + 1,
-      crashes: marketCrashCounts[id], maxDrawdown,
-      avgInflation: duration > 1 ? Math.pow(closingIndex, 1 / (duration - 1)) - 1 : 0,
-      depletionAge: firstDepletionAges[id] < 0 ? null : firstDepletionAges[id],
-      firstShortfallAge: firstShortfallAges[id] < 0 ? null : firstShortfallAges[id],
-      estateApproximation: estateValues[id],
-    };
-  }
+  const { percentilePaths, percentileDetails, rankBytes } = selectTerminalPaths(samples, duration);
   const eventAges = (ages: Int16Array) => {
     const observed = Float64Array.from(ages).filter(age => age >= 0);
     return { count: observed.length, ages: observed.length ? distributionSummary(observed) : null };
@@ -287,10 +133,7 @@ const runMonteCarloCore = (
     successRate: ((numSimulations - failures) / numSimulations) * 100,
     successCount: numSimulations - failures,
     successInterval: successInterval(numSimulations - failures, numSimulations),
-    mortalityWeightedSuccessRate: survivalReferenceAvailable ?
-      ((numSimulations - cumulativeMortalityWeightedFailuresPerYear) /
-        numSimulations) *
-      100 : undefined,
+    mortalityWeightedSuccessRate: lastYearData.mortalityWeightedSuccessRate,
     medianTerminalWealth: lastYearData.median,
     worstCaseTerminalWealth: lastYearData.p10,
     deterministicTerminalWealth: lastYearData.deterministic,
@@ -340,7 +183,7 @@ const runMonteCarloCore = (
     retainedPathBytes:Object.values(buffers).reduce((sum,array)=>sum+array.byteLength,0),
     auxiliaryArrayBytes:[failuresByAge,pathSeeds,estateValues,realShortfalls,shortfallDurations,realConsumption,realPortfolioTax,
       realSpendingCuts,spendingCutYears,maximumRealSpendingReduction,realEssentialSpendingShortfall,
-      firstShortfallAges,firstDepletionAges,marketCrashCounts,sortedIndices,sortBuffer].reduce((sum,array)=>sum+array.byteLength,0),
+      firstShortfallAges,firstDepletionAges,marketCrashCounts].reduce((sum,array)=>sum+array.byteLength,sortBytes + rankBytes),
     baselineArrayBytes:Object.values(detBuffers).reduce((sum,array)=>sum+array.byteLength,0),
     phasesMs,totalMs:lastMark-started});
   return result;
