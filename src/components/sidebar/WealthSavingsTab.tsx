@@ -1,6 +1,7 @@
 import React from "react";
 import InputSlider from "../inputs/InputSlider";
 import ToggleSwitch from "../ui/ToggleSwitch";
+import AccountAccessPanel from "./AccountAccessPanel";
 import { SimulationParams } from "../../types";
 
 interface WealthSavingsTabProps {
@@ -10,9 +11,9 @@ interface WealthSavingsTabProps {
 }
 
 const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam, mode }) => (
-  <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
+  <div className="space-y-3">
     <div>
-      <h3 className="text-white font-semibold mb-4 text-sm">Current Balances</h3>
+      <h3 className="text-ink font-semibold mb-2 text-sm">Current Balances</h3>
       <InputSlider
         label="401k Balance"
         value={params.deferred}
@@ -22,7 +23,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
         onChange={(v) => updateParam("deferred", v)}
         unit="$"
         type="number"
-        tooltip="Your current pre-tax 401k/IRA balance. This is the tax-deferred bucket: growth and withdrawals are fully taxable as ordinary income. RMDs begin at age 73 and are modeled automatically."
+        tooltip="Current pretax retirement balance. Withdrawals are taxable. Required minimum distributions are calculated automatically from your birth cohort and the prior year-end balance."
       />
       <InputSlider
         label="Brokerage Balance"
@@ -33,7 +34,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
         onChange={(v) => updateParam("taxable", v)}
         unit="$"
         type="number"
-        tooltip="After-tax brokerage account. Withdrawals trigger long-term or short-term capital gains tax depending on lot holding period. The HIFO (Highest-In-First-Out) lot tracking strategy minimizes tax drag."
+        tooltip="Current brokerage value. We assume it has doubled from its original investment, so half is principal and half is unrealized gain. Realized gains use long-term capital-gains treatment; new contributions add their full amount to basis."
       />
 
       {mode === "pro" && (
@@ -47,7 +48,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             onChange={(v) => updateParam("roth", v)}
             unit="$"
             type="number"
-            tooltip="Your current Roth IRA balance. This grows and distributed completely tax-free. The simulation draws from Roth last (after taxable and deferred) to maximize tax-free compounding."
+            tooltip="Opening Roth IRA value. History-based rules use regular contribution basis, conversion components and qualification clocks. Unknown components are treated conservatively; legacy illustrative access remains explicitly unqualified."
           />
           <InputSlider
             label="HSA Balance"
@@ -58,16 +59,16 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             onChange={(v) => updateParam("hsa", v)}
             unit="$"
             type="number"
-            tooltip="Your current Health Savings Account balance. Triple tax-advantaged (pre-tax contributions, tax-free growth, tax-free out for medical expenses). The simulation depletes HSA before the investment waterfall for all healthcare and LTC costs."
+            tooltip="Opening HSA value. History-based rules distinguish confirmed paid expense reimbursement, the declared qualified medical subset and nonmedical distributions. Ordinary healthcare or premiums do not automatically qualify."
           />
         </>
       )}
     </div>
 
-    <div className="h-px bg-slate-800 my-4" />
+    <div className="h-px bg-slate-800 my-3" />
 
     <div>
-      <h3 className="text-white font-semibold mb-4 text-sm">Annual Contributions</h3>
+      <h3 className="text-ink font-semibold mb-2 text-sm">Annual Contributions</h3>
       <InputSlider
         label="Employee 401k Contrib."
         value={params.contribution401k}
@@ -77,11 +78,11 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
         onChange={(v) => updateParam("contribution401k", v)}
         unit="$"
         type="number"
-        tooltip="Annual employee pre-tax 401k contribution. 2026 limit is $24,500 ($32,500 if 50+). Compounds tax-deferred until withdrawal. Increases 401k balance and reduces taxable income during accumulation."
+        tooltip="Externally funded employee pretax saving, capped at the regular 2026 $24,500 limit and modeled wages. Limits track CPI. 401k catch-ups are excluded; excess planned employee savings go to brokerage."
       />
 
       {mode === "pro" && (
-        <div className="space-y-4 border-l-2 border-indigo-500/30 pl-3 ml-1 mb-6 mt-4">
+        <div className="space-y-3 border-l-2 border-indigo-500/30 pl-3 ml-1 mb-3 mt-3">
           <InputSlider
             label="Employer Match"
             value={parseFloat((params.companyMatchRate * 100).toFixed(1))}
@@ -90,7 +91,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             step={0.5}
             onChange={(v) => updateParam("companyMatchRate", v / 100)}
             unit="%"
-            tooltip="Percentage of your gross salary your employer contributes as a standard match."
+            tooltip="Employer deposit as a percentage of eligible salary, capped at the $360,000 2026 compensation base and the combined contribution limit. Future limits track CPI. This assumes the specified match is earned and vested."
           />
           <InputSlider
             label="Employer Discretionary"
@@ -100,7 +101,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             step={0.5}
             onChange={(v) => updateParam("companyDiscretionaryRate", v / 100)}
             unit="%"
-            tooltip="Additional profit-sharing or discretionary non-elective contributions the company makes yearly."
+            tooltip="Additional employer deposit as a percentage of eligible salary, subject to the same compensation and combined contribution caps. Enter the expected eligible, vested amount as a rate."
           />
         </div>
       )}
@@ -127,7 +128,7 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             onChange={(v) => updateParam("contributionRoth", v)}
             unit="$"
             type="number"
-            tooltip="Annual Roth IRA or Roth 401k contribution made with after-tax dollars. 2026 limit is $7,500 ($8,600 if 50+). Grows and withdraws completely tax-free. Prefer Roth if you expect higher future tax rates."
+            tooltip="Eligible externally funded Roth IRA saving, capped at $7,500 plus $1,100 at age 50+ under 2026 limits. Income eligibility must be supplied by you. This is not a Roth 401k or backdoor contribution model. Access follows supplied basis and qualification clocks."
           />
           <InputSlider
             label="HSA Contrib."
@@ -138,24 +139,25 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
             onChange={(v) => updateParam("contributionHSA", v)}
             unit="$"
             type="number"
-            tooltip="Annual Health Savings Account contribution. 2026 family limit is $8,750 ($4,400 individual). Triple tax-advantaged: pre-tax in, tax-free growth, tax-free out for medical expenses."
+            tooltip="Eligible externally funded HSA saving under the single-person $4,400 2026 cap, plus the unindexed $1,000 age-55 catch-up. Assumes eligible coverage; Medicare enrollment and coverage months are not inferred. Excess planned saving goes to brokerage."
           />
         </>
       )}
 
-      {mode === "pro" && <div className="h-px bg-slate-800 my-4" />}
+      {mode === "pro" && <div className="h-px bg-slate-800 my-3" />}
 
       {mode === "pro" && (
         <>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-white font-semibold text-sm">Real Estate Downsize</h3>
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-ink font-semibold text-sm">Real Estate Downsize</h3>
             <ToggleSwitch
+              label="Include home downsizing"
               checked={params.realEstateDownsizeEnabled}
               onChange={(v) => updateParam("realEstateDownsizeEnabled", v)}
             />
           </div>
           {params.realEstateDownsizeEnabled && (
-            <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300 border-l-2 border-indigo-500/30 pl-3 ml-1 mb-6">
+            <div className="space-y-3 border-l-2 border-indigo-500/30 pl-3 ml-1 mb-3">
               <InputSlider
                 label="Downsize Age"
                 value={params.realEstateDownsizeAge}
@@ -175,31 +177,32 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
                 onChange={(v) => updateParam("realEstateDownsizeNetProceeds", v)}
                 unit="$"
                 type="number"
-                tooltip="Net after-tax cash released from the home sale (home equity minus selling costs and capital gains above the $500k exclusion). Immediately raises the withdrawal floor."
+                tooltip="Supply the net cash remaining after sale costs, mortgages, taxes and replacement housing. It is invested once at the selected age, in today's dollars. This planner does not calculate property taxes, exclusions or a new mortgage. Include ongoing housing costs in your spending target."
               />
             </div>
           )}
 
-          <div className="h-px bg-slate-800 my-4" />
+          <div className="h-px bg-slate-800 my-3" />
 
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-white font-semibold text-sm">Healthcare & LTC Shock</h3>
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-ink font-semibold text-sm">Healthcare & LTC Shock</h3>
             <ToggleSwitch
+              label="Include a long-term care event"
               checked={params.ltcShockEnabled}
               onChange={(v) => updateParam("ltcShockEnabled", v)}
             />
           </div>
           {params.ltcShockEnabled && (
-            <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300 border-l-2 border-indigo-500/30 pl-3 ml-1">
+            <div className="space-y-3 border-l-2 border-indigo-500/30 pl-3 ml-1">
               <InputSlider
-                label="Lifetime Prob."
+                label="Care Event Scenario"
                 value={parseFloat((params.ltcShockLifetimeProbability * 100).toFixed(1))}
                 min={0}
                 max={100}
                 step={1}
                 onChange={(v) => updateParam("ltcShockLifetimeProbability", v / 100)}
                 unit="%"
-                tooltip="Probability that a catastrophic LTC event occurs at all during this person's lifetime. The HHS estimates ~70% of people turning 65 will need some LTC, but a severe nursing-home stay is ~15%. This drives a stochastic binary event in each path."
+                tooltip="Assumed chance of a care-event candidate. Onset is sampled around the selected age with a three-year standard deviation; only years inside the retirement projection incur costs. This scenario probability is not a fitted estimate of needing care, and is independent of mortality and markets."
               />
               <InputSlider
                 label="Annual Cost"
@@ -217,6 +220,11 @@ const WealthSavingsTab: React.FC<WealthSavingsTabProps> = ({ params, updateParam
         </>
       )}
     </div>
+    <AccountAccessPanel params={params} updateParam={updateParam}/>
+    <details className="sidebar-notes"><summary>Saving assumptions</summary><p className="mt-2" data-testid="saving-eligibility-boundary">
+      Enter eligible, externally funded deposits. Regular single-person caps apply; excess savings go to brokerage.
+      Roth income limits, HSA coverage/Medicare eligibility, multiple plans and 401k catch-ups are not modeled.
+    </p><p className="mt-2" data-testid="account-planning-assumptions">Opening brokerage basis: 50%. Trades assume zero commission. RMDs follow your birth cohort.</p></details>
   </div>
 );
 

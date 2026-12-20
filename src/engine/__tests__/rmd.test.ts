@@ -16,16 +16,20 @@ describe("getRMDDivisor", () => {
     expect(getRMDDivisor(100)).toBe(6.4);
   });
 
-  it("should return a floor of 2.0 for ages beyond table", () => {
-    expect(getRMDDivisor(116)).toBe(2.0);
+  it("should return correct IRS table values for ages 116-120 and floor of 2.0 beyond", () => {
+    expect(getRMDDivisor(116)).toBe(2.8);
+    expect(getRMDDivisor(117)).toBe(2.7);
+    expect(getRMDDivisor(118)).toBe(2.5);
+    expect(getRMDDivisor(119)).toBe(2.3);
     expect(getRMDDivisor(120)).toBe(2.0);
+    expect(getRMDDivisor(125)).toBe(2.0);
   });
 
   it("divisors should be monotonically decreasing across the table", () => {
     let prev = Infinity;
-    for (let age = 75; age <= 115; age++) {
+    for (let age = 75; age <= 120; age++) {
       const divisor = getRMDDivisor(age);
-      expect(divisor).toBeLessThan(prev);
+      expect(divisor).toBeLessThanOrEqual(prev);
       prev = divisor;
     }
   });

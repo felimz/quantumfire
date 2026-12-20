@@ -3,14 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>QuantumFire | Advanced Financial Modeling</title>
+    <script>
+      // Apply before styles and the app load, avoiding a bright first frame at night.
+      (() => {
+        let theme;
+        try { theme = localStorage.getItem("quantumfire.theme.v1"); } catch {}
+        document.documentElement.dataset.theme = theme === "light" || theme === "dark"
+          ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      })();
+    </script>
+    <title>QuantumFire | Your Retirement Outlook</title>
     <meta
       name="description"
       content="Interactive retirement planning tool with Monte Carlo simulation, multi-account modeling, and real-time financial projections."
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@300;400;500;600;700&display=swap"
-      rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/index.css" />
   </head>

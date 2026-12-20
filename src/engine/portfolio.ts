@@ -1,195 +1,239 @@
-/**
- * Advanced Taxable Lot Tracking
- *
- * To accurately model the tax drag sequences of a taxable brokerage account,
- * we must model individual tax lots, their cost basis, and holding periods.
- * This module allows for tax-optimized withdrawal strategies (e.g. HIFO vs FIFO).
- */
-
-export interface TaxLot {
-  id: string; // Unique identifier
-  yearPurchased: number; // Age or Year of the simulation when purchased
-  shares: number; // Number of shares (or nominal fraction)
-  costBasisPerShare: number;
-}
-
+import {tradeTimeCode,isLongTermAtAnnualBoundary,type TradeTime} from "./tradeDate";
+/** Production uses calendar-dated annual boundaries; numeric indices isolate legacy fixtures. */
+export interface TaxLot { id: string; yearPurchased: number; shares: number; costBasisPerShare: number }
 export type SalesStrategy = "FIFO" | "LIFO" | "HIFO" | "LOFO";
+export interface TaxSaleQuote {
+  grossSold: number; netProceeds: number; transactionCost: number;
+  realizedGains: number; realizedLosses: number;
+  shortTermGains: number; longTermGains: number;
+}
+export interface PreparedSale { quote(target: number): TaxSaleQuote; commit(target: number): TaxSaleQuote }
+export interface TaxableFundingAccount { getTotalValue():number; prepareSale(currentTime:TradeTime,strategy?:SalesStrategy):PreparedSale }
+const nonnegative = (value: number) => { if (!Number.isFinite(value) || value < 0) throw new Error("Invalid lot value"); };
+const ZERO_TAX_SALE:Readonly<TaxSaleQuote>=Object.freeze({grossSold:0,netProceeds:0,transactionCost:0,realizedGains:0,realizedLosses:0,shortTermGains:0,longTermGains:0});
 
 export class TaxableLotTracker {
-  // Max safe limit for a 100-year retirement simulation
-  private static readonly MAX_LOTS = 200;
-
-  // Parallel strided arrays for lot data
+  private static readonly MAX_LOTS = 500;
   private _shares = new Float64Array(TaxableLotTracker.MAX_LOTS);
   private _costBasisPerShare = new Float64Array(TaxableLotTracker.MAX_LOTS);
   private _yearPurchased = new Float64Array(TaxableLotTracker.MAX_LOTS);
-
   private _lotCount = 0;
-  private currentPricePerShare = 1.0;
+  private _totalShares = 0;
+  private totalBasis=0;
+  private currentPricePerShare = 1;
+  private version = 0;
+  private pendingShortLoss = 0;
+  private pendingLongLoss = 0;
+  private dated=false;
+  private aggregateLongTerm=false;
+  private lastTime=-Infinity;
 
-  constructor(initialValue: number, initialBasisAssumed: number = 0.7) {
-    if (initialValue > 0) {
-      this._shares[0] = initialValue;
-      this._costBasisPerShare[0] = initialBasisAssumed;
-      this._yearPurchased[0] = -1; // Legacy lot, always long-term
-      this._lotCount = 1;
-    }
+  constructor(initialValue: number, initialBasisAssumed = 0.7, initialPurchaseYear:TradeTime = -2, aggregateLongTerm=false) { this.reset(initialValue, initialBasisAssumed, initialPurchaseYear,aggregateLongTerm); }
+  reset(initialValue: number, initialBasisAssumed = 0.7, initialPurchaseYear:TradeTime = -2, aggregateLongTerm=false): void {
+    nonnegative(initialValue); nonnegative(initialBasisAssumed);
+    nonnegative(initialValue*initialBasisAssumed);
+    const dated=typeof initialPurchaseYear!=="number",purchase=tradeTimeCode(initialPurchaseYear,dated);
+    this.dated=dated;
+    this.aggregateLongTerm=aggregateLongTerm;
+    this.lastTime=dated ? purchase : -Infinity;
+    this.currentPricePerShare = 1;
+    this.pendingShortLoss = this.pendingLongLoss = 0;
+    this._lotCount = initialValue > 0 ? 1 : 0;
+    this._totalShares = initialValue;
+    this.totalBasis=initialValue*initialBasisAssumed;
+    this._shares[0] = initialValue;
+    this._costBasisPerShare[0] = initialBasisAssumed;
+    this._yearPurchased[0] = purchase;
+    this.version++;
   }
-
-  public getTotalValue(): number {
-    let total = 0;
-    for (let i = 0; i < this._lotCount; i++) {
-      total += this._shares[i] * this.currentPricePerShare;
-    }
-    return total;
+  getTotalValue(): number { return this._totalShares * this.currentPricePerShare; }
+  hasRecognizedLoss(): boolean { return this.pendingShortLoss > 0 || this.pendingLongLoss > 0; }
+  getTotalBasis(): number {
+    return this.totalBasis;
   }
-
-  public getTotalUnrealizedGains(): number {
+  /** Total-return NAV already includes reinvestment. Only aggregate tax basis changes. */
+  assertReinvestedBasis(amount:number,currentTime:TradeTime):void {
+    this.time(currentTime);nonnegative(amount);
+    if(amount===0)return;
+    if(!this.aggregateLongTerm||this._totalShares<=0||!Number.isFinite(this.totalBasis+amount)
+      ||!Number.isFinite((this.totalBasis+amount)/this._totalShares))throw new Error("Reinvestment basis requires a finite aggregate holding");
+  }
+  addReinvestedBasis(amount:number,currentTime:TradeTime):void {
+    this.assertReinvestedBasis(amount,currentTime);if(amount===0)return;
+    this.totalBasis+=amount;this._costBasisPerShare[0]=this.totalBasis/this._totalShares;
+    this.lastTime=this.time(currentTime);this.version++;
+  }
+  getTotalUnrealizedGains(): number {
     let gains = 0;
-    for (let i = 0; i < this._lotCount; i++) {
-      const value = this._shares[i] * this.currentPricePerShare;
-      const basis = this._shares[i] * this._costBasisPerShare[i];
-      const gain = value - basis;
-      if (gain > 0) gains += gain;
-    }
+    for (let i = 0; i < this._lotCount; i++) gains += Math.max(0, this._shares[i] * (this.currentPricePerShare - this._costBasisPerShare[i]));
     return gains;
   }
-
-  /**
-   * Apply a market growth/drop factor to the entire portfolio.
-   * This simply updates the current price per share.
-   */
-  public applyGrowth(factor: number): void {
-    this.currentPricePerShare *= factor;
+  private longTerm(purchase:number,current:number):boolean {
+    return this.aggregateLongTerm || (this.dated ? isLongTermAtAnnualBoundary(purchase,current) : current-purchase>1);
   }
-
-  /**
-   * Reinvest dividends/capital gains or handle new contributions.
-   * Creates a new 'lot' dynamically at the current market price without creating objects.
-   */
-  public addContribution(amount: number, currentYear: number): void {
-    if (amount <= 0 || this._lotCount >= TaxableLotTracker.MAX_LOTS) return;
-
-    const sharesPurchased = amount / this.currentPricePerShare;
-
-    this._shares[this._lotCount] = sharesPurchased;
-    this._costBasisPerShare[this._lotCount] = this.currentPricePerShare;
-    this._yearPurchased[this._lotCount] = currentYear;
-    this._lotCount++;
+  private time(time:TradeTime,allowInfinity=false):number {
+    const code=tradeTimeCode(time,this.dated,true,allowInfinity);
+    if(this.dated && code<this.lastTime) throw new Error("Backward dated lot transaction");
+    return code;
   }
-
-  /**
-   * Sell lots to generate required cash, optimizing for tax efficiency.
-   * Modifies arrays in place.
-   */
-  public sellForCash(
-    targetAmount: number,
-    strategy: SalesStrategy = "HIFO",
-  ): {
-    cashRaised: number;
-    realizedGains: number;
-  } {
-    if (targetAmount <= 0) return { cashRaised: 0, realizedGains: 0 };
-
-    const totalValue = this.getTotalValue();
-    if (targetAmount >= totalValue) {
-      const gains = this.getTotalUnrealizedGains();
-      this._lotCount = 0; // Wipe all lots
-      return { cashRaised: totalValue, realizedGains: gains };
+  applyGrowth(factor: number, currentTime:TradeTime = Infinity): void {
+    nonnegative(factor);
+    const currentYear=this.time(currentTime,true);
+    const price = this.currentPricePerShare * factor;
+    if (!Number.isFinite(price)) throw new Error("Nonfinite lot price");
+    if (price === 0) {
+      // Recognize a total loss here, retaining character. Later deposits cannot revive old shares.
+      for (let i = 0; i < this._lotCount; i++) {
+        const basis = this._shares[i] * this._costBasisPerShare[i];
+        if (this.longTerm(this._yearPurchased[i],currentYear)) this.pendingLongLoss += basis;
+        else this.pendingShortLoss += basis;
+      }
+      this._lotCount = this._totalShares = 0;
+      this.totalBasis=0;
+      this.currentPricePerShare = 1;
+    } else this.currentPricePerShare = price;
+    this.lastTime=currentYear;
+    this.version++;
+  }
+  addContribution(amount: number, currentTime: TradeTime): void {
+    // Legacy deposits have no acquisition cost. Explicit purchases carry their
+    // cash basis separately from the market value acquired.
+    this.time(currentTime);
+    if(!Number.isFinite(amount)) throw new Error("Invalid contribution");
+    if(amount<=0) return;
+    this.addPurchase(amount,currentTime);
+  }
+  /** Preflight both asset books before a multi-asset purchase can mutate either. */
+  assertPurchase(amount:number,currentTime:TradeTime,basisAdded=amount):void {
+    this.time(currentTime);nonnegative(amount);nonnegative(basisAdded);
+    if(amount===0) {if(basisAdded!==0) throw new Error("Basis requires purchased shares");return;}
+    const shares=amount/this.currentPricePerShare;
+    const unitBasis=basisAdded===amount ? this.currentPricePerShare : basisAdded/shares;
+    if(shares===0 || !Number.isFinite(shares) || !Number.isFinite(unitBasis) ||
+      !Number.isFinite(this._totalShares+shares) || !Number.isFinite(this.totalBasis+shares*unitBasis) || !Number.isFinite(this.getTotalValue()+amount))
+      throw new Error("Nonfinite or unrepresentable lot shares or basis");
+    if(this._lotCount<TaxableLotTracker.MAX_LOTS) return;
+    for(let i=0;i<this._lotCount;i++) for(let j=i+1;j<this._lotCount;j++)
+      if(this._yearPurchased[i]===this._yearPurchased[j] && this._costBasisPerShare[i]===this._costBasisPerShare[j]) return;
+    throw new Error("Tax lot capacity exceeded; purchase years cannot be merged");
+  }
+  addPurchase(amount:number,currentTime:TradeTime,basisAdded=amount):void {
+    const currentYear=this.time(currentTime);
+    nonnegative(amount);nonnegative(basisAdded);
+    if (amount === 0) {if(basisAdded!==0) throw new Error("Basis requires purchased shares");return;}
+    const shares = amount / this.currentPricePerShare;
+    const unitBasis=basisAdded===amount ? this.currentPricePerShare : basisAdded/shares;
+    const basis=shares*unitBasis;
+    if (shares===0 || !Number.isFinite(shares) || !Number.isFinite(unitBasis) || !Number.isFinite(this._totalShares+shares) || !Number.isFinite(this.totalBasis+basis) || !Number.isFinite(this.getTotalValue()+amount)) throw new Error("Nonfinite lot shares or basis");
+    if(this.aggregateLongTerm) {
+      // One weighted aggregate basis per asset; no simulated tax-lot selection.
+      const totalShares=this._totalShares+shares,totalBasis=this.totalBasis+basis;
+      this._shares[0]=totalShares;this._costBasisPerShare[0]=totalBasis/totalShares;
+      this._yearPurchased[0]=currentYear;this._lotCount=1;
+      this._totalShares=totalShares;this.totalBasis=totalBasis;
+      this.lastTime=currentYear;this.version++;
+      return;
     }
-
-    this.sortLots(strategy);
-
-    let remainingCashNeeded = targetAmount;
-    let realizedGains = 0;
-    let cashRaised = 0;
-
-    for (let i = 0; i < this._lotCount && remainingCashNeeded > 0; i++) {
-      const shares = this._shares[i];
-      const cbps = this._costBasisPerShare[i];
-      const lotValue = shares * this.currentPricePerShare;
-
-      if (lotValue <= remainingCashNeeded) {
-        // Sell entire lot
-        cashRaised += lotValue;
-        const basis = shares * cbps;
-        const gain = lotValue - basis;
-        if (gain > 0) realizedGains += gain;
-
-        remainingCashNeeded -= lotValue;
-        this._shares[i] = 0; // mark for cleanup
-      } else {
-        // Sell partial lot
-        const sharesToSell = remainingCashNeeded / this.currentPricePerShare;
-        this._shares[i] -= sharesToSell;
-
-        cashRaised += remainingCashNeeded;
-        const basis = sharesToSell * cbps;
-        const gain = remainingCashNeeded - basis;
-        if (gain > 0) realizedGains += gain;
-
-        remainingCashNeeded = 0;
+    if (this._lotCount >= TaxableLotTracker.MAX_LOTS) this.mergeSameYearLots();
+    this._shares[this._lotCount] = shares;
+    this._costBasisPerShare[this._lotCount] = unitBasis;
+    this._yearPurchased[this._lotCount++] = currentYear;
+    this._totalShares += shares;
+    this.totalBasis+=basis; // Same ordered product/sum as the actual appended lot.
+    this.lastTime=currentYear;
+    this.version++;
+  }
+  private mergeSameYearLots(): void {
+    for (let i = 0; i < this._lotCount; i++) {
+      for (let j = i + 1; j < this._lotCount; j++) {
+        if (this._yearPurchased[i] !== this._yearPurchased[j] || this._costBasisPerShare[i]!==this._costBasisPerShare[j]) continue;
+        const shares = this._shares[i] + this._shares[j];
+        this._shares[i] = shares; this._shares[j] = 0;
+        this.compactLots(); return;
       }
     }
-
-    this.compactLots();
-
-    return { cashRaised, realizedGains };
+    throw new Error("Tax lot capacity exceeded; purchase years cannot be merged");
   }
-
-  public applyStepUpInBasis(): void {
+  /** Pure O(log lots) trial quotes; version checks prevent stale commitment. */
+  prepareSale(currentTime: TradeTime, strategy: SalesStrategy = "HIFO", saleRate=0): PreparedSale {
+    const currentYear=this.time(currentTime,true);
+    if(!Number.isFinite(saleRate) || saleRate<0 || saleRate>=1) throw new Error("Invalid sale cost rate");
+    if (!["FIFO", "LIFO", "HIFO", "LOFO"].includes(strategy)) throw new Error("Invalid sale context");
+    const version = this.version;
+    let lastTarget=-1,lastQuote:TaxSaleQuote|undefined;
+    let prepared:{order:number[];cash:number[];short:number[];long:number[];gains:number[];losses:number[]}|undefined;
+    const curve=() => {
+      if(prepared) return prepared;
+      const order = Array.from({ length: this._lotCount }, (_, i) => i);
+      order.sort((a, b) => strategy === "FIFO" ? this._yearPurchased[a] - this._yearPurchased[b] : strategy === "LIFO" ? this._yearPurchased[b] - this._yearPurchased[a] : strategy === "HIFO" ? this._costBasisPerShare[b] - this._costBasisPerShare[a] : this._costBasisPerShare[a] - this._costBasisPerShare[b]);
+      const cash = [0], short = [-this.pendingShortLoss], long = [-this.pendingLongLoss], gains = [0], losses = [this.pendingShortLoss + this.pendingLongLoss];
+      for (let k = 0; k < order.length; k++) {
+        const i = order[k], value = this._shares[i] * this.currentPricePerShare;
+        const gain = value - value*saleRate - this._shares[i] * this._costBasisPerShare[i];
+        const isLong = this.longTerm(this._yearPurchased[i],currentYear);
+        cash.push(cash[k] + value); short.push(short[k] + (isLong ? 0 : gain)); long.push(long[k] + (isLong ? gain : 0));
+        gains.push(gains[k] + Math.max(0, gain)); losses.push(losses[k] + Math.max(0, -gain));
+      }
+      return prepared={order,cash,short,long,gains,losses};
+    };
+    const quote = (target: number): TaxSaleQuote => {
+      nonnegative(target);
+      if (version !== this.version) throw new Error("Stale tax sale quote");
+      // Commit preflight often repeats the selected amount. The immutable
+      // result may be reused only while this lot-book revision is unchanged.
+      if(target===lastTarget) return lastQuote!;
+      // Wage-only years often need no sale. Preserve recognized loss carry,
+      // but defer lot sorting/prefix allocation until money is actually sold.
+      if(target===0) return this.pendingShortLoss===0 && this.pendingLongLoss===0 ? ZERO_TAX_SALE : Object.freeze({grossSold:0,netProceeds:0,transactionCost:0,realizedGains:0,realizedLosses:this.pendingShortLoss+this.pendingLongLoss,
+        shortTermGains:this.pendingShortLoss===0 ? 0 : -this.pendingShortLoss,longTermGains:this.pendingLongLoss===0 ? 0 : -this.pendingLongLoss});
+      const {order,cash,short,long,gains,losses}=curve();
+      const amount = Math.min(target, cash[order.length]);
+      let low = 0, high = order.length;
+      while (low < high) { const mid = Math.ceil((low + high) / 2); if (cash[mid] <= amount) low = mid; else high = mid - 1; }
+      const fraction = low < order.length ? (amount - cash[low]) / (cash[low + 1] - cash[low]) : 0;
+      const interpolate = (values: number[]) => values[low] + (low < order.length ? fraction * (values[low + 1] - values[low]) : 0);
+      lastTarget=target;
+      const transactionCost=amount*saleRate;
+      return lastQuote=Object.freeze({ grossSold: amount, netProceeds:amount-transactionCost,transactionCost,realizedGains: interpolate(gains), realizedLosses: interpolate(losses), shortTermGains: interpolate(short), longTermGains: interpolate(long) });
+    };
+    return { quote, commit: target => {
+      const result = quote(target);
+      let remaining = result.grossSold;
+      if(remaining>0) {
+        const order=curve().order;
+        for (let k=0;k<order.length;k++) {
+          const i=order[k];
+          const sale = Math.min(remaining, this._shares[i] * this.currentPricePerShare);
+          this._shares[i] -= sale / this.currentPricePerShare;
+          remaining -= sale;
+          if (remaining <= 0) break;
+        }
+      }
+      this.pendingShortLoss = this.pendingLongLoss = 0;
+      this.lastTime=currentYear;
+      this.compactLots(); this.version++;
+      return result;
+    } };
+  }
+  sellForCash(target: number, strategy: SalesStrategy = "HIFO", currentYear:TradeTime = Infinity): TaxSaleQuote {
+    return this.prepareSale(currentYear, strategy).commit(target);
+  }
+  applyStepUpInBasis(): void {
+    let basis=0;
     for (let i = 0; i < this._lotCount; i++) {
       this._costBasisPerShare[i] = this.currentPricePerShare;
+      basis+=this._shares[i]*this._costBasisPerShare[i];
     }
+    this.totalBasis=basis;
+    this.version++;
   }
-
   private compactLots(): void {
-    let writeIdx = 0;
-    for (let readIdx = 0; readIdx < this._lotCount; readIdx++) {
-      if (this._shares[readIdx] > 1e-6) {
-        if (writeIdx !== readIdx) {
-          this._shares[writeIdx] = this._shares[readIdx];
-          this._costBasisPerShare[writeIdx] = this._costBasisPerShare[readIdx];
-          this._yearPurchased[writeIdx] = this._yearPurchased[readIdx];
-        }
-        writeIdx++;
-      }
+    let write = 0, total = 0,basis=0;
+    for (let read = 0; read < this._lotCount; read++) {
+      if (this._shares[read] <= 0) continue;
+      this._shares[write] = this._shares[read]; this._costBasisPerShare[write] = this._costBasisPerShare[read]; this._yearPurchased[write] = this._yearPurchased[read];
+      total += this._shares[write];basis+=this._shares[write]*this._costBasisPerShare[write];write++;
     }
-    this._lotCount = writeIdx;
-  }
-
-  // Simple insertion sort for parallel array movement (extremely fast since N < 100 usually)
-  private sortLots(strategy: SalesStrategy): void {
-    if (this._lotCount <= 1) return;
-
-    for (let i = 1; i < this._lotCount; i++) {
-      const s = this._shares[i];
-      const c = this._costBasisPerShare[i];
-      const y = this._yearPurchased[i];
-
-      let j = i - 1;
-
-      // Determine condition based on strategy
-      let shouldSwap: boolean;
-      while (j >= 0) {
-        if (strategy === "HIFO") shouldSwap = this._costBasisPerShare[j] < c;
-        else if (strategy === "LOFO")
-          shouldSwap = this._costBasisPerShare[j] > c;
-        else if (strategy === "FIFO") shouldSwap = this._yearPurchased[j] > y;
-        else if (strategy === "LIFO") shouldSwap = this._yearPurchased[j] < y;
-        else break;
-
-        if (!shouldSwap) break;
-
-        this._shares[j + 1] = this._shares[j];
-        this._costBasisPerShare[j + 1] = this._costBasisPerShare[j];
-        this._yearPurchased[j + 1] = this._yearPurchased[j];
-        j--;
-      }
-
-      this._shares[j + 1] = s;
-      this._costBasisPerShare[j + 1] = c;
-      this._yearPurchased[j + 1] = y;
-    }
+    this._lotCount = write; this._totalShares = total;this.totalBasis=basis;
   }
 }

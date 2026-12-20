@@ -17,6 +17,13 @@ describe("formatCurrency", () => {
   it("should format small values as plain dollars", () => {
     expect(formatCurrency(500)).toBe("$500");
     expect(formatCurrency(0)).toBe("$0");
+    expect(formatCurrency(-0)).toBe("$0");
     expect(formatCurrency(999)).toBe("$999");
+  });
+
+  it("should handle non-finite and edge values gracefully", () => {
+    expect(formatCurrency(NaN)).toBe("Unavailable");
+    expect(formatCurrency(Infinity)).toBe("Unavailable");
+    expect(formatCurrency(-Infinity)).toBe("Unavailable");
   });
 });

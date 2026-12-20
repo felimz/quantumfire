@@ -13,6 +13,8 @@ export interface SpendingPolicy {
    * @param previousWithdrawal Nominal amount withdrawn the previous year (0 for first year)
    * @param currentInflationRate Inflation rate for the current year
    * @param initialWithdrawalRateBaseline The initial target WR, used as a reference point
+   * @param initialPortfolioValue Initial retirement portfolio value
+   * @param isFirstYear Optional explicit flag indicating first year of retirement
    * @returns Nominal approved spending for this year
    */
   calculateTargetSpend(
@@ -21,6 +23,7 @@ export interface SpendingPolicy {
     currentInflationRate: number,
     initialWithdrawalRateBaseline: number,
     initialPortfolioValue: number,
+    isFirstYear?: boolean,
   ): number;
 }
 
@@ -31,10 +34,13 @@ export class FixedRealSpending implements SpendingPolicy {
     currentInflationRate: number,
     initialWithdrawalRateBaseline: number,
     initialPortfolioValue: number,
+    isFirstYear?: boolean,
   ): number {
-    if (previousWithdrawal === 0) {
+    const firstYear = isFirstYear ?? (previousWithdrawal === 0);
+    if (firstYear) {
       return initialPortfolioValue * initialWithdrawalRateBaseline;
     }
+    if (previousWithdrawal <= 0) return 0;
     // Baseline "4% Rule" mechanics: Just adjust last year's spend by inflation
     return previousWithdrawal * (1 + currentInflationRate);
   }
@@ -53,12 +59,14 @@ export class GuytonKlingerSpending implements SpendingPolicy {
     currentInflationRate: number,
     initialWithdrawalRateBaseline: number,
     initialPortfolioValue: number,
+    isFirstYear?: boolean,
   ): number {
-    if (previousWithdrawal === 0) {
+    const firstYear = isFirstYear ?? (previousWithdrawal === 0);
+    if (firstYear) {
       return initialPortfolioValue * initialWithdrawalRateBaseline;
     }
 
-    if (currentPortfolioValue <= 0) return 0;
+    if (previousWithdrawal <= 0 || currentPortfolioValue <= 0) return 0;
 
     let targetSpend = previousWithdrawal;
     let applyInflation = true;
@@ -100,10 +108,14 @@ export class VanguardDynamicSpending implements SpendingPolicy {
     currentInflationRate: number,
     initialWithdrawalRateBaseline: number,
     initialPortfolioValue: number,
+    isFirstYear?: boolean,
   ): number {
-    if (previousWithdrawal === 0) {
+    const firstYear = isFirstYear ?? (previousWithdrawal === 0);
+    if (firstYear) {
       return initialPortfolioValue * initialWithdrawalRateBaseline;
     }
+
+    if (previousWithdrawal <= 0 && currentPortfolioValue <= 0) return 0;
 
     // Unconstrained withdrawal is simply applying the initial target WR to the current balance
     const unconstrainedWithdrawal =

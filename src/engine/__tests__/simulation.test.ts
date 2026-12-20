@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
 import { DEFAULT_PARAMS } from "../../constants";
+import { suppliedIraHistory } from "./fixtures/accountHistory";
+const SUPPLIED_DEFAULTS={...DEFAULT_PARAMS,accountHistory:suppliedIraHistory()};
 
 describe("runPath", () => {
   const shortParams = {
-    ...DEFAULT_PARAMS,
+    ...SUPPLIED_DEFAULTS,
     currentAge: 60,
     retirementAge: 65,
     deathAge: 70,
@@ -47,7 +49,7 @@ describe("runPath", () => {
 
   it("should not bankrupt with deterministic high-return scenario", () => {
     const richParams = {
-      ...DEFAULT_PARAMS,
+      ...SUPPLIED_DEFAULTS,
       currentAge: 50,
       retirementAge: 55,
       deathAge: 60,
@@ -74,7 +76,7 @@ describe("runPath", () => {
 
   describe("Guyton-Klinger Guardrails", () => {
     const gkParams = {
-      ...DEFAULT_PARAMS,
+      ...SUPPLIED_DEFAULTS,
       currentAge: 60,
       retirementAge: 61,
       deathAge: 65,
@@ -154,7 +156,7 @@ describe("runPath", () => {
   describe("Roth Conversions", () => {
     it("should successfully convert deferred to Roth and pay taxes from taxable account", () => {
       const rothParams = {
-        ...DEFAULT_PARAMS,
+        ...SUPPLIED_DEFAULTS,
         currentAge: 60,
         retirementAge: 61,
         deathAge: 65,
@@ -172,6 +174,7 @@ describe("runPath", () => {
         rothConversionEnabled: true,
         rothConversionAmount: 50_000,
         rothConversionEndAge: 65,
+        taxAwareBracketFill: false,
       };
 
       const result = runPath(rothParams, true);
@@ -204,9 +207,48 @@ describe("runPath", () => {
         noConversionResult.taxablePath[yr],
       );
     });
+
+    it("should convert deferred to Roth during accumulation years (C-2)", () => {
+      const rothAccumParams = {
+        ...SUPPLIED_DEFAULTS,
+        currentAge: 50,
+        retirementAge: 60,
+        deathAge: 65,
+        taxable: 200_000,
+        deferred: 500_000,
+        roth: 0,
+        hsa: 0,
+        cashBuffer: 0,
+        salary: 0,
+        contribution401k: 0,
+        contributionRoth: 0,
+        contributionBrokerage: 0,
+        contributionHSA: 0,
+        inflationRate: 0.0,
+        meanReturn: 0.0,
+        volatility: 0.0,
+        bondMeanReturn:0,bondVolatility:0,bondAllocation:0,glidepathEnabled:false,
+        jumpDiffusionEnabled:false,stochasticInflationEnabled:false,
+        taxDragBrokerage: 0.0,
+        taxRateIncome: 0.2,
+        advancedTaxEnabled: false,
+
+        rothConversionEnabled: true,
+        rothConversionAmount: 50_000,
+        rothConversionEndAge: 55,
+      };
+
+      const result = runPath(rothAccumParams, true);
+
+      // At age 51 (yr 1), conversion of 50k should have occurred
+      expect(result.rothPath[1]).toBe(50_000);
+      expect(result.deferredPath[1]).toBe(450_000);
+      // $10k conversion tax plus 15% tax on the funding sale's 50% gain.
+      expect(result.taxablePath[1]).toBeCloseTo(200_000 - 10_000 / (1 - 0.15 * 0.5), 2);
+    });
   });
 
-  describe("Institutional Market Dynamics (Phase 1)", () => {
+  describe("Annual market and allocation behavior", () => {
     it("should process stochastic inflation leading to variable spending", () => {
       const inflationParams = {
         ...shortParams,
@@ -234,7 +276,7 @@ describe("runPath", () => {
       // toward bondAllocation (50%) at retirement. This means more time in
       // equities during accumulation → higher terminal wealth vs a fixed 50/50.
       const glideParams = {
-        ...DEFAULT_PARAMS,
+        ...SUPPLIED_DEFAULTS,
         currentAge: 45,
         retirementAge: 65,
         deathAge: 70,
@@ -249,7 +291,6 @@ describe("runPath", () => {
         volatility: 0.0,
 
         glidepathEnabled: true,
-        glidepathTargetEquity: 0.5, // Legacy param, ignored in new semantics
       };
 
       // Fixed allocation holds 50% bonds the entire time
@@ -270,10 +311,10 @@ describe("runPath", () => {
       const retireAge = 65;
 
       const linearParams = {
-        ...DEFAULT_PARAMS,
+        ...SUPPLIED_DEFAULTS,
         currentAge: startAge,
         retirementAge: retireAge,
-        deathAge: retireAge, // Stop at retirement to inspect final balance
+        deathAge: retireAge+1, // Include the retirement opening allocation before the final period.
         taxable: 0,
         roth: 0,
         deferred: 1_000_000,
@@ -289,14 +330,15 @@ describe("runPath", () => {
         bondVolatility: 0.0,
         meanReturn: 0.0,
         volatility: 0.0,
+        jumpDiffusionEnabled:false,healthcareEnabled:false,ltcShockEnabled:false,
 
         glidepathEnabled: true,
-        glidepathTargetEquity: 0.5, // Legacy param
+        rothConversionEnabled: false,
       };
 
       const result = runPath(linearParams, true);
 
-      const duration = retireAge - startAge + 1; // 16 elements (age 50 to 65)
+      const duration = retireAge - startAge + 2; // Opening plus 16 periods, through age 66.
 
       // Initial Mix Test (Year 0 / Age 50)
       // Year 0 snapshot is raw starting inputs — glidepath starts at 100% equity.
@@ -326,7 +368,7 @@ describe("runPath", () => {
 
       // Final Target Test (Year 15 / Age 65)
       // 15 years of glidepath progress = fully shifted to target.
-      const finalIdx = duration - 1;
+      const finalIdx = duration - 2; // Age 65 is now an actual opening, not an unused horizon.
       const finalTotal =
         result.deferredEquityPath[finalIdx] + result.deferredBondPath[finalIdx];
       const finalEquityPct = result.deferredEquityPath[finalIdx] / finalTotal;
@@ -337,7 +379,7 @@ describe("runPath", () => {
 
   describe("Portfolio Depletion Logic", () => {
     const depletionParams = {
-      ...DEFAULT_PARAMS,
+      ...SUPPLIED_DEFAULTS,
       currentAge: 60,
       retirementAge: 60, // Retiring immediately
       deathAge: 70,
@@ -378,27 +420,24 @@ describe("runPath", () => {
       );
 
       // Starting total: 100k. Withdraw 20k/yr.
-      // Year 0 (Age 60): 100k (literal input balance, no growth, no cashflow)
-      // Year 1 (Age 61): Growth applied first (intrinsic asset alpha), then snapshot, then withdrawal.
-      //   With 0% mean return but +2% brokerage alpha and +0.5% Roth alpha, there's slight growth.
+      // Opening balances at ages 60..65: five fully funded $20k periods.
 
       expect(result.path[0]).toBe(100_000);
-      // Year 1 includes 1 year of intrinsic asset alpha before the snapshot
-      expect(result.path[1]).toBeGreaterThan(79_000);
-      expect(result.path[1]).toBeLessThan(82_000);
+      expect(Array.from(result.path.slice(0, 6))).toEqual([100000, 80000, 60000, 40000, 20000, 0]);
 
       // Without per-bucket alpha boosts, the portfolio depletes at year 5.
       expect(result.path[5]).toBe(0);
       expect(result.path[6]).toBe(0);
       expect(result.isBankrupt).toBe(true);
-      expect(result.bankruptcyAge).toBe(64);
+      expect(result.bankruptcyAge).toBe(65); // First unfunded requirement, after exact depletion.
+      expect(result.firstDepletionAge).toBe(65);
+      expect(result.totalShortfall).toBe(100000);
 
       // Verify sequential depletion (Taxable -> Deferred -> Roth)
       // Yr 0 (100k no growth). Taxable started at 30k.
       expect(result.taxablePath[0]).toBe(30_000);
 
-      // Yr 1: Growth applied first (intrinsic +2% brokerage alpha), then withdraw 20k.
-      // Taxable started at 30k, grew slightly, then 20k withdrawn.
+      // First $20k requirement uses taxable funds, leaving $10k.
       expect(result.taxablePath[1]).toBeGreaterThan(9_000);
       expect(result.taxablePath[1]).toBeLessThan(11_500);
 
@@ -418,12 +457,10 @@ describe("runPath", () => {
         true,
       );
 
-      // Proportional logic uses hardcoded tax buffer heuristics (1.05 for taxable, /0.85 for deferred)
-      // which means it inherently withdraws slightly MORE than 100% of the nominal need if true taxes are 0.
-      // Therefore, it depletes faster than sequential and hits 0 exactly in Year 5 (Age 65).
+      // Both policies fund five $20k periods. Depletion alone is not a shortfall.
       expect(result.path[5]).toBe(0);
       expect(result.isBankrupt).toBe(true);
-      expect(result.bankruptcyAge).toBe(64);
+      expect(result.bankruptcyAge).toBe(65);
 
       // Verify proportional depletion (30% Taxable, 40% Def, 30% Roth roughly)
       // All accounts should be intact in Year 0.

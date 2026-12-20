@@ -1,0 +1,91 @@
+{
+  "id": "annual-us-equity-treasury-cpi-1928-2025-v1",
+  "qualification": "descriptive historical reference; retrospective assessment; no forecast guarantee",
+  "sourceYears": [
+    1928,
+    2025
+  ],
+  "observations": 98,
+  "sourceSha256": "77E625F17E17F57BBC9EBC2CD19C83D4117DE2C7F25906440CAECE2E288EE283",
+  "sources": [
+    "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSPX.html",
+    "https://www.bls.gov/cpi/data.htm"
+  ],
+  "exposure": "All years previously exposed; full-history parameters are not evaluated on unseen data",
+  "definitions": {
+    "equity": "US large-cap nominal annual total return including dividends",
+    "bond": "Constant-maturity ten-year US Treasury coupon and price total return, not an aggregate bond fund",
+    "cpi": "CPI-U December-to-December",
+    "cash": "User-assumed deposit interest; no bill-yield proxy promoted to return"
+  },
+  "parameters": {
+    "meanReturn": 0.1197509121504321,
+    "volatility": 0.18777603863142517,
+    "bondMeanReturn": 0.04819287424071627,
+    "bondVolatility": 0.07381974180573331,
+    "inflationRate": 0.032168977753325466,
+    "inflationReversionSpeed": 0.3809601067425038,
+    "inflationVolatility": 0.029319675881544854,
+    "stockBondCorrelation": 0.029900665197951228,
+    "stockInflationCorrelation": 0.016372287998643664,
+    "bondInflationCorrelation": -0.20663444880314857
+  },
+  "parameterSensitivity": {
+    "equityLogMean": [
+      0.061100935942885036,
+      0.09685187266199964,
+      0.12798878389218665
+    ],
+    "bondLogMean": [
+      0.030944452659558676,
+      0.04494013059314062,
+      0.06200677027082656
+    ],
+    "cpiLogMean": [
+      0.01961874700136207,
+      0.031354763476836446,
+      0.04247711249619449
+    ],
+    "equityLogStdMLE": [
+      0.1440804523522574,
+      0.18252880583455966,
+      0.21975648598232883
+    ],
+    "bondLogStdMLE": [
+      0.05624462526097209,
+      0.07339689325168122,
+      0.0891548432241827
+    ],
+    "cpiLogStdMLE": [
+      0.02334043862558662,
+      0.0361477594374265,
+      0.048216096269869876
+    ],
+    "equityBondLogCorrelation": [
+      -0.25545882137222375,
+      0.0084566564261027,
+      0.24245819543798286
+    ],
+    "equityCpiLogCorrelation": [
+      -0.34990754651796946,
+      0.0018708920282243524,
+      0.3542955209975274
+    ],
+    "bondCpiLogCorrelation": [
+      -0.25424196171408836,
+      -0.12926094303472657,
+      -0.001393166700689188
+    ],
+    "inflationPersistence": [
+      0.21636347095145653,
+      0.49054635447230743,
+      0.6823777598779069
+    ]
+  },
+  "limitations": [
+    "Physical lognormal reference does not reproduce all market tails, serial dependence or structural changes",
+    "Parameter resampling ranges are historical sensitivity, not forecast confidence intervals",
+    "Separate history/sequence/parameter stresses are required for decisions",
+    "No security, state tax, household or labor-market model is implied"
+  ]
+}

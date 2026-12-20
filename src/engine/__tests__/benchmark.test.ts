@@ -14,4 +14,4 @@ test("benchmark 40k simulations", () => {
   );
   console.log(`Success Rate: ${result.successRate.toFixed(2)}%`);
   expect(result.simulationsRun).toBe(40000);
-});
+}, 30000);

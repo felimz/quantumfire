@@ -70,4 +70,21 @@ describe("generateCorrelatedShocks", () => {
     expect(mean).toBeCloseTo(0, 1);
     expect(variance).toBeCloseTo(1, 1);
   });
+
+  it("generateCorrelatedShocks2D produces bitwise identical results to 2-dim generateCorrelatedShocks", async () => {
+    const { createRng } = await import("../rng");
+    const { generateCorrelatedShocks2D } = await import("../dependence");
+
+    const out = new Float64Array(2);
+    for (let seed = 1; seed <= 50; seed++) {
+      const rng1 = createRng(seed);
+      const rng2 = createRng(seed);
+
+      const standard = generateCorrelatedShocks(2.0, 2, rng1);
+      generateCorrelatedShocks2D(2.0, rng2, out);
+
+      expect(out[0]).toBe(standard[0]);
+      expect(out[1]).toBe(standard[1]);
+    }
+  });
 });

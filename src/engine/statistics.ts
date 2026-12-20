@@ -1,3 +1,64 @@
+export interface SuccessInterval {
+  method: "wilson";
+  confidenceLevel: 0.95;
+  lower: number;
+  upper: number;
+}
+
+export interface PairedSuccessDifference {
+  method:"paired-hoeffding";
+  confidenceLevel:0.95;
+  difference:number;lower:number;upper:number;
+  improves:number;worsens:number;trials:number;
+}
+/** D_i = cell_i - reference_i in [-1,1]. Hoeffding (1963), Theorem 2:
+ * P(|mean(D)-E(D)| >= e) <= 2 exp(-n e²/2).
+ * Conservative pointwise bounds; independent path IDs conditional on the model.
+ * Unlike a normal plug-in interval, zero observed discordance has nonzero width.
+ * https://www.cs.rpi.edu/academics/courses/spring06/random/hoefding.pdf
+ */
+export function pairedSuccessDifference(improves:number,worsens:number,trials:number):PairedSuccessDifference {
+  if(!Number.isSafeInteger(trials) || trials<1 || !Number.isSafeInteger(improves) || !Number.isSafeInteger(worsens)
+    || improves<0 || worsens<0 || improves+worsens>trials) throw new Error("Invalid paired success counts");
+  const difference=(improves-worsens)/trials,half=Math.sqrt(2*Math.log(40)/trials);
+  return {method:"paired-hoeffding",confidenceLevel:0.95,difference:difference*100,
+    lower:Math.max(-1,difference-half)*100,upper:Math.min(1,difference+half)*100,improves,worsens,trials};
+}
+
+/** Linear empirical quantiles (p*(N-1)); does not mutate the observations. */
+export function distributionSummary(values: Float64Array): import("../types").DistributionSummary {
+  if (!values.length || values.some(value => !Number.isFinite(value))) throw new Error("Distribution requires finite observations");
+  const sorted = values.slice().sort();
+  const quantile = (p: number) => {
+    const index = p * (sorted.length - 1), lower = Math.floor(index), fraction = index - lower;
+    return sorted[lower] + fraction * (sorted[Math.min(lower + 1, sorted.length - 1)] - sorted[lower]);
+  };
+  let sum = 0;
+  for (const value of values) sum += value;
+  return { p5: quantile(0.05), p10: quantile(0.1), p25: quantile(0.25), median: quantile(0.5), mean: sum / values.length,
+    p75: quantile(0.75), p90: quantile(0.9), p95: quantile(0.95) };
+}
+
+/** Two-sided 95% Wilson score interval in percent; conditional on the specified model.
+ * NIST: https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+ * Paths within a run must be independent. This excludes parameter/model uncertainty.
+ */
+export function successInterval(successes: number, trials: number): SuccessInterval {
+  if (!Number.isSafeInteger(trials) || trials < 1 || !Number.isSafeInteger(successes) || successes < 0 || successes > trials) {
+    throw new Error("Invalid binomial success count");
+  }
+  const z = 1.959963984540054;
+  const p = successes / trials;
+  const denominator = 1 + z * z / trials;
+  const center = (p + z * z / (2 * trials)) / denominator;
+  const halfWidth = z * Math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials)) / denominator;
+  return {
+    method: "wilson", confidenceLevel: 0.95,
+    lower: successes === 0 ? 0 : Math.max(0, center - halfWidth) * 100,
+    upper: successes === trials ? 100 : Math.min(1, center + halfWidth) * 100,
+  };
+}
+
 /** Select the upper middle value, matching Float64Array.sort()[floor(n / 2)].
  * Mutates the scratch array; callers retain their original samples.
  */

@@ -31,6 +31,7 @@ dist-ssr
 /playwright/.auth/
 
 # Custom outputs
+.workspace/
 benchmark_dist/
 diagnose_output.txt
 eslint.json

@@ -39,76 +39,78 @@ export const NIIT_RATE = 0.038;
 export const calculateTaxableSS = (
   ssBenefit: number,
   otherIncome: number,
-  inflationMult: number = 1.0,
 ): number => {
+  if (ssBenefit <= 0) return 0;
   const combinedIncome = otherIncome + 0.5 * ssBenefit;
 
-  // Single Filer thresholds
-  const baseAmount = 25000 * inflationMult;
-  const upperAmount = 34000 * inflationMult;
+  // Single Filer thresholds (fixed in nominal dollars by US law, not indexed to inflation)
+  const baseAmount = 25000;
+  const upperAmount = 34000;
 
   if (combinedIncome <= baseAmount) {
     return 0;
   }
 
-  let taxable = 0;
-  if (combinedIncome > baseAmount) {
-    const amountOverBase = Math.min(combinedIncome, upperAmount) - baseAmount;
-    taxable += amountOverBase * 0.5;
+  if (combinedIncome <= upperAmount) {
+    // Tier 1: 50% of excess over base, capped at 50% of SS benefit
+    return Math.min(0.5 * ssBenefit, 0.5 * (combinedIncome - baseAmount));
   }
 
-  if (combinedIncome > upperAmount) {
-    const amountOverUpper = combinedIncome - upperAmount;
-    taxable += amountOverUpper * 0.85;
-  }
+  // Tier 2: combinedIncome > upperAmount
+  // Tier 1 component is lesser of $4,500 (50% of 9k tier 1 span) or 50% of SS benefit
+  const tier1Amount = Math.min(4500, 0.5 * ssBenefit);
+  const tier2Amount = 0.85 * (combinedIncome - upperAmount);
 
-  // Maximum taxable amount is 85% of the total benefit
-  return Math.min(taxable, ssBenefit * 0.85);
+  // Maximum taxable amount is 85% of total benefit
+  return Math.min(tier1Amount + tier2Amount, ssBenefit * 0.85);
 };
 
 /**
  * Calculates total federal tax incorporating ordinary income and capital gains correctly stacked.
  */
-export const calculateTaxes = (
+export const calculateTaxComponents = (
   ordinaryIncome: number,
   ltcg: number,
   inflationMult: number = 1.0,
 ): {
   ordinaryTax: number;
   cgTax: number;
-  niit: number;
-  totalTax: number;
-  effectiveRate: number;
 } => {
   const stdDed = STANDARD_DEDUCTION_SINGLE * inflationMult;
 
   // Taxable Ordinary Income (cannot be < 0)
   const taxableOrdinary = Math.max(0, ordinaryIncome - stdDed);
+  // Unused standard deduction offsets Long-Term Capital Gains
+  const unusedStdDed = Math.max(0, stdDed - ordinaryIncome);
+  const taxableLTCG = Math.max(0, ltcg - unusedStdDed);
+
   let remainingOrd = taxableOrdinary;
   let ordinaryTax = 0;
   let ordFloor = 0;
 
-  for (const bracket of BRACKETS_INCOME) {
+  for (let i = 0; i < BRACKETS_INCOME.length; i++) {
+    const bracket = BRACKETS_INCOME[i];
+    if (remainingOrd <= 0) break;
     const adjustedMax = bracket.max * inflationMult;
     const bracketSpan = adjustedMax - ordFloor;
 
-    if (remainingOrd > 0) {
-      const taxableInBracket = Math.min(remainingOrd, bracketSpan);
-      ordinaryTax += taxableInBracket * bracket.rate;
-      remainingOrd -= taxableInBracket;
-    }
+    const taxableInBracket = Math.min(remainingOrd, bracketSpan);
+    ordinaryTax += taxableInBracket * bracket.rate;
+    remainingOrd -= taxableInBracket;
     ordFloor = adjustedMax;
   }
 
   // Capital Gains stack on top of ordinary income
   // E.g., if you have 80k ordinary and 30k LTCG, the first 14k of LTCG is at 0%,
   // the remaining 16k is at 15%.
-  let remainingCG = ltcg;
+  let remainingCG = taxableLTCG;
   let cgTax = 0;
   // What is our "current floor" after ordinary income filled up the bottom?
   let cgFloor = taxableOrdinary;
 
-  for (const bracket of BRACKETS_LTCG) {
+  for (let i = 0; i < BRACKETS_LTCG.length; i++) {
+    const bracket = BRACKETS_LTCG[i];
+    if (remainingCG <= 0) break;
     const adjustedMax = bracket.max * inflationMult;
 
     // If the cgFloor is already above this bracket's max, skip it.
@@ -116,18 +118,28 @@ export const calculateTaxes = (
 
     const availableSpaceInBracket = adjustedMax - cgFloor;
 
-    if (remainingCG > 0) {
-      const cgInBracket = Math.min(remainingCG, availableSpaceInBracket);
-      cgTax += cgInBracket * bracket.rate;
-      remainingCG -= cgInBracket;
-      cgFloor += cgInBracket;
-    }
+    const cgInBracket = Math.min(remainingCG, availableSpaceInBracket);
+    cgTax += cgInBracket * bracket.rate;
+    remainingCG -= cgInBracket;
+    cgFloor += cgInBracket;
   }
 
+  return {ordinaryTax,cgTax};
+};
+
+/** Legacy two-income illustration; the annual engine calculates NIIT from its full income vector. */
+export const calculateTaxes = (
+  ordinaryIncome:number,
+  ltcg:number,
+  inflationMult=1.0,
+):{ordinaryTax:number;cgTax:number;niit:number;totalTax:number;effectiveRate:number} => {
+  const {ordinaryTax,cgTax}=calculateTaxComponents(ordinaryIncome,ltcg,inflationMult);
   // Calculate Net Investment Income Tax (NIIT)
   let niit = 0;
   const magi = ordinaryIncome + ltcg; // Simplified MAGI
-  const adjustedNiitThreshold = NIIT_THRESHOLD_SINGLE * inflationMult;
+
+  // NIIT threshold is not indexed to inflation by law
+  const adjustedNiitThreshold = NIIT_THRESHOLD_SINGLE;
 
   if (magi > adjustedNiitThreshold) {
     const excessMagi = magi - adjustedNiitThreshold;

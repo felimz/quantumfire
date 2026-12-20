@@ -1,12 +1,10 @@
 /**
  * healthcare.ts - Long-Term Care (LTC) and Healthcare Models
  *
- * Provides actuarial logic for determining if and when a catastrophic
- * healthcare event (like entering an LTC facility) occurs, and
- * calculates the associated cash flow requirements.
+ * Declared cost scenarios; no fitted incidence, mortality or insurance model.
  */
 
-import { gaussianRandom } from "./math";
+import { Rng, defaultRng } from "./rng";
 
 export interface LTCShock {
   isActive: boolean;
@@ -15,23 +13,44 @@ export interface LTCShock {
 }
 
 export class HealthEngine {
-  private hasLTC: boolean;
-  private ltcStartAge: number;
-  private ltcCost: number;
-  private ltcDuration: number;
-  private lifetimeProbabilityValue: number;
+  private ltcCost: number = 0;
+  private ltcDuration: number = 0;
+  private lifetimeProbabilityValue: number = 0;
+  private hasLTC: boolean = false;
+  private ltcStartAge: number = 999;
 
   constructor(
-    private ltcShockEnabled: boolean,
-    private lifetimeProbability: number,
-    private baseAnnualCost: number,
-    private duration: number,
-    private meanStartAge: number,
+    ltcShockEnabled: boolean,
+    lifetimeProbability: number,
+    baseAnnualCost: number,
+    duration: number,
+    meanStartAge: number,
     isDeterministic: boolean = false,
+    rng?: Rng,
   ) {
+    this.reset(
+      ltcShockEnabled,
+      lifetimeProbability,
+      baseAnnualCost,
+      duration,
+      meanStartAge,
+      isDeterministic,
+      rng,
+    );
+  }
+
+  public reset(
+    ltcShockEnabled: boolean,
+    lifetimeProbability: number,
+    baseAnnualCost: number,
+    duration: number,
+    meanStartAge: number,
+    isDeterministic: boolean = false,
+    rng?: Rng,
+  ): void {
     this.lifetimeProbabilityValue = lifetimeProbability;
 
-    if (!this.ltcShockEnabled) {
+    if (!ltcShockEnabled) {
       this.hasLTC = false;
       this.ltcStartAge = 999;
       this.ltcCost = 0;
@@ -40,25 +59,25 @@ export class HealthEngine {
     }
 
     if (isDeterministic) {
-      // Deterministic mode: use expected-value semantics instead of random roll.
-      // The cost is weighted by the probability of LTC occurring.
-      // This makes the deterministic path truly reproducible.
+      // Probability-weighted cost at mean onset. This is reproducible, but is
+      // not the mean stochastic cash flow with random onset and truncation.
       this.hasLTC = lifetimeProbability > 0;
-      this.ltcStartAge = this.meanStartAge;
-      this.ltcCost = this.baseAnnualCost * this.lifetimeProbabilityValue;
-      this.ltcDuration = this.duration;
+      this.ltcStartAge = meanStartAge;
+      this.ltcCost = baseAnnualCost * this.lifetimeProbabilityValue;
+      this.ltcDuration = duration;
       return;
     }
 
     // Stochastic mode: roll the dice once at the beginning of the timeline
-    this.hasLTC = Math.random() < this.lifetimeProbability;
+    const r = rng ?? defaultRng;
+    this.hasLTC = r.next() < lifetimeProbability;
 
     if (this.hasLTC) {
       // Typically occurs around meanStartAge (e.g. 82), with some variance.
       // We use a stdev of ~3 years.
-      this.ltcStartAge = Math.round(gaussianRandom(this.meanStartAge, 3));
-      this.ltcCost = this.baseAnnualCost;
-      this.ltcDuration = this.duration;
+      this.ltcStartAge = Math.round(r.nextGaussian(meanStartAge, 3));
+      this.ltcCost = baseAnnualCost;
+      this.ltcDuration = duration;
     } else {
       this.ltcStartAge = 999;
       this.ltcCost = 0;

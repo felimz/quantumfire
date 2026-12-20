@@ -1,0 +1,51 @@
+import { it, expect } from "vitest";
+import { AnnualLedger } from "../ledger";
+import { createTimeline } from "../timeline";
+import { emptyIncome, type AnnualTaxContext } from "../annualTax";
+import { planAnnualFunding, commitAnnualFunding } from "../cashFlow";
+import { TaxableLotTracker } from "../portfolio";
+const context: AnnualTaxContext = { year: 2026, age: 70, bracketIndex: 1, mode: "singleBasic2026", incomeRate: 0, capitalGainsRate: 0, withholding: 0, carryforward: { shortTerm: 0, longTerm: 0 } };
+const balances = { taxable: 100000, deferred: 100000, roth: 0, hsa: 0, cash: 0 };
+it("rejects tampered selected proceeds before conversion, sale or ledger mutation",()=>{
+  const ledger=new AnnualLedger(createTimeline(70,71,2026)[0],balances),lots=new TaxableLotTracker(100000,0.7);
+  const plan=planAnnualFunding(ledger,lots,emptyIncome(),context,0,50000,{priorityCash:0,proportional:false},10000);
+  plan.solution.plan.sale={...plan.solution.plan.sale,netProceeds:plan.solution.plan.sale.netProceeds+1};
+  expect(()=>commitAnnualFunding(ledger,plan,0)).toThrow("Selected sale");
+  expect(ledger.balances()).toEqual(balances);expect(lots.getTotalValue()).toBe(100000);expect(lots.getTotalBasis()).toBe(70000);
+});
+it("closing a ledger invalidates an uncommitted plan before its lots can change",()=>{
+  const periods=createTimeline(70,72,2026),ledger=new AnnualLedger(periods[0],balances),lots=new TaxableLotTracker(100000,.7);
+  const plan=planAnnualFunding(ledger,lots,emptyIncome(),context,0,50000,{priorityCash:0,proportional:false});
+  ledger.close(1);
+  expect(()=>commitAnnualFunding(ledger,plan,0)).toThrow("Ledger changed");
+  expect(lots.getTotalValue()).toBe(100000);
+  ledger.restart(periods[1],balances);
+  expect(()=>commitAnnualFunding(ledger,plan,0)).toThrow("Ledger changed");
+  expect(ledger.balances()).toEqual(balances);expect(lots.getTotalValue()).toBe(100000);
+});
+it("trial funding never mutates accounts or lots; only its selected plan commits", () => {
+  const ledger = new AnnualLedger(createTimeline(70, 71, 2026)[0], balances);
+  const lots = new TaxableLotTracker(100000, 0.7);
+  const plan = planAnnualFunding(ledger, lots, emptyIncome(), context, 0, 50000, { priorityCash: 0, proportional: true });
+  expect(ledger.balances()).toEqual(balances);
+  expect(lots.getTotalValue()).toBe(100000);
+  const paid = commitAnnualFunding(ledger, plan, 0);
+  ledger.consume(50000); ledger.recordTax(paid.tax.totalTax, 0, paid.paid);
+  const record = ledger.close(1);
+  expect(record.shortfall).toBe(0);
+  expect(record.conservationResidual).toBeCloseTo(0, 6);
+  expect(record.closingWealth).toBeCloseTo(200000 - 50000 - paid.paid, 2);
+  expect(() => commitAnnualFunding(ledger, plan, 0)).toThrow("Ledger changed");
+});
+it("rejects a funding plan if the ledger or lots change before commitment", () => {
+  const ledger = new AnnualLedger(createTimeline(70, 71, 2026)[0], balances);
+  const lots = new TaxableLotTracker(100000, 0.7);
+  const plan = planAnnualFunding(ledger, lots, emptyIncome(), context, 0, 50000, { priorityCash: 0, proportional: false });
+  ledger.external("cash", 1, "otherIncome");
+  expect(() => commitAnnualFunding(ledger, plan, 0)).toThrow("Ledger changed");
+  const next = planAnnualFunding(ledger, lots, emptyIncome(), context, 0, 50000, { priorityCash: 1, proportional: false }, 10000);
+  lots.addContribution(1, 0);
+  const before = ledger.balances();
+  expect(() => commitAnnualFunding(ledger, next, 0)).toThrow("Stale");
+  expect(ledger.balances()).toEqual(before);
+});

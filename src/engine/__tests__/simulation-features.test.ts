@@ -12,10 +12,12 @@
 import { describe, it, expect } from "vitest";
 import { runPath } from "../simulation";
 import { DEFAULT_PARAMS } from "../../constants";
+import { suppliedIraHistory } from "./fixtures/accountHistory";
 
 // ─── Baseline: zero-noise, zero-tax, zero-feature deterministic params ───
 const BASELINE = {
   ...DEFAULT_PARAMS,
+  accountHistory:suppliedIraHistory(),
   currentAge: 60,
   retirementAge: 61,
   deathAge: 75, // 15 year sim
@@ -78,7 +80,7 @@ const BASELINE = {
   ltcShockEnabled: false,
   ltcShockLifetimeProbability: 0,
   ltcShockAnnualCost: 0,
-  ltcShockDuration: 0,
+  ltcShockDuration: 3,
   ltcShockStartAge: 82,
 
   // Features: all off
@@ -148,9 +150,8 @@ describe("Cash Buffer SORR Mitigation", () => {
 
     const result = runPath(bullParams, true);
 
-    // Cash buffer is folded into taxablePath for reporting,
-    // but we can check that taxable balance reflects the buffer replenishment
-    // The buffer should try to fill to 2x spending from taxable
+    // Cash and taxable investments are reported separately. Reserve refill is
+    // an internal transfer and must still leave all consumption funded.
     expect(result.isBankrupt).toBe(false);
   });
 });
@@ -315,7 +316,7 @@ describe("RMD Mechanics", () => {
     expect(result.path.length).toBe(15); // ages 60-74
   });
 
-  it("should reinvest RMD excess when it exceeds spending need", () => {
+  it("invests RMD excess in brokerage after funding spending", () => {
     const excessParams = {
       ...BASELINE,
       currentAge: 74,
@@ -325,15 +326,18 @@ describe("RMD Mechanics", () => {
       deferred: 2_000_000, // Very large → big RMD
       roth: 50_000,
       initialWithdrawalRate: 0.01, // Very low spending need (21k)
+      cashBufferTargetYield: 0, // Isolate the transfer from subsequent cash interest.
     };
 
     const result = runPath(excessParams, true);
 
-    // RMD at 75 = 2M/24.6 ≈ $81k. Need = 2.15M * 0.01 ≈ $21k
-    // Excess ($60k) should be reinvested to taxable
-    // Taxable should INCREASE despite withdrawals
-    // Year 1 (Age 75) mutated state is found at index 2
-    expect(result.taxablePath[2]).toBeGreaterThan(result.taxablePath[1]);
+    // Born 1952: already subject to RMD at opening age 74. Zero tax/returns.
+    // $2m / 25.5 is a transfer; $21k consumption leaves an invested surplus.
+    const firstRmd = 2000000 / 25.5;
+    expect(result.deferredPath[1]).toBeCloseTo(2000000 - firstRmd, 8);
+    expect(result.cashPath[1]).toBe(0);
+    expect(result.taxablePath[1]).toBeCloseTo(50000+firstRmd-21000,8);
+    expect(result.path[1]).toBeCloseTo(2100000 - 21000, 8);
   });
 });
 
@@ -468,8 +472,8 @@ describe("Step-Up in Basis / Estate Value", () => {
 // ─────────────────────────────────────────────────────────
 //  8. STOCHASTIC INFLATION (OU PROCESS)
 // ─────────────────────────────────────────────────────────
-describe("Stochastic Inflation (Ornstein-Uhlenbeck)", () => {
-  it("should floor inflation at -2%", () => {
+describe("Stochastic Inflation (stationary log-CPI growth)", () => {
+  it("keeps log-CPI gross growth positive without censoring deflation at -2%", () => {
     // Run many stochastic paths with very high inflation vol
     const inflParams = {
       ...BASELINE,
@@ -488,7 +492,7 @@ describe("Stochastic Inflation (Ornstein-Uhlenbeck)", () => {
           result.inflationPath[j] / result.inflationPath[j - 1] - 1;
         // The floor is -2% per year. With extreme vol, some years could
         // have been floored. Just verify the cumulative never goes negative-crazy.
-        expect(impliedRate).toBeGreaterThanOrEqual(-0.025); // -2% + tiny tolerance
+        expect(impliedRate).toBeGreaterThan(-1);
       }
     }
   });
@@ -661,7 +665,6 @@ describe("Glidepath Rebalancing", () => {
       roth: 0,
       bondAllocation: 0.5, // Target 50% bonds at retirement
       glidepathEnabled: true,
-      glidepathTargetEquity: 0.5, // Legacy param
       salary: 0,
       contribution401k: 0,
       socialSecurityMonthly: 0,
@@ -691,7 +694,6 @@ describe("Glidepath Rebalancing", () => {
       roth: 0,
       bondAllocation: 0.6, // Target 60% bonds at retirement = 40% equity
       glidepathEnabled: true,
-      glidepathTargetEquity: 0.4, // Legacy param
       salary: 0,
       contribution401k: 0,
       socialSecurityMonthly: 0,

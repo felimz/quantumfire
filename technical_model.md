@@ -1,972 +1,215 @@
 # QuantumFire Technical Manual
 
-QuantumFire is an institutional-grade retirement planning engine that moves beyond simple deterministic projections. By integrating advanced actuarial science, non-normal market dynamics, and true progressive tax modeling, it provides a highly realistic analysis of Sequence of Returns Risk (SORR) and portfolio longevity.
+QuantumFire is an annual retirement planning simulator. Its main market model is **joint Gaussian stock/bond log returns with correlated, persistent log-CPI inflation (M0)**. This is the selected production planning core for the application's annual asset scope. Generated success rates remain conditional on the supplied assumptions; provenance retains `provisional` results and an `unqualified` empirical forecast specification, rather than claiming a certified real-world probability.
 
-This manual details the theoretical foundation, mathematical formulations, implementation mechanics, and parameter justifications for every model powering the simulation engine.
+### Production market model and robustness
 
----
+The production choice preserves the signed joint distribution and annual inflation persistence already implemented. It avoids selecting short recent-history fits merely because one annual coverage statistic improves. In the retained comparisons, the recent-window alternative did not consistently improve retirement outcomes. This is an engineering choice for a planning tool, not a claim that a Gaussian law captures every market regime.
 
-## Table of Contents
+Expected return inputs should reflect the assets, valuation/yield context and planning horizon. The Market panel supports both arithmetic annual means and compound-growth input. For the ordinary lognormal law, an entered compound rate `g` and log volatility `s` convert to `arithmetic = (1 + g) * exp(s*s/2) - 1`. The inverse also accounts for the compensated jump law when that optional stress is enabled. Changing input basis alone preserves the stored arithmetic assumption; links and exported scenarios retain that canonical value. Published simple-return standard deviations must not be substituted for log volatility without conversion. Allow for investment fees in expected returns.
 
-1. [Architecture & Simulation Workflow](#1-architecture--simulation-workflow)
-2. [Market Return & Risk Modeling](#2-market-return--risk-modeling)
-3. [Account Structure & Portfolio Management](#3-account-structure--portfolio-management)
-4. [Tax Engine & Estate Mechanics](#4-tax-engine--estate-mechanics)
-5. [Income Sources & Expense Streams](#5-income-sources--expense-streams)
-6. [Withdrawal Mechanics & Spending Strategies](#6-withdrawal-mechanics--spending-strategies)
-7. [Actuarial & Analytical Models](#7-actuarial--analytical-models)
-8. [Test Infrastructure & Coverage](#8-test-infrastructure--coverage)
+This separation of forward assumptions, joint risk and distributions is consistent with current capital-market planning practice; it does not reproduce any provider's proprietary model. [Vanguard's 2026 model guidance](https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html) describes forward distributions and joint risk dynamics, while [J.P. Morgan's 2026 assumptions](https://am.jpmorgan.com/us/en/asset-management/adv/insights/portfolio-insights/ltcma/) distinguishes returns, risk, correlations and the assumptions' horizon. QuantumFire's historical preset is a descriptive reference, not an automatic forward-return forecast. Its bond exposure is an annual total-return risk asset; there is no yield-curve, duration/convexity or credit-migration pricing engine.
 
----
+**Stress Testing → Market conditions** runs seven cases with 2,000 paired path IDs per case: selected assumptions, lower stock/bond returns, higher general/medical inflation, higher asset volatility, positive and negative stock/bond dependence, and combined adverse conditions with persistent inflation. Each case uses the same account/tax/spending engine. The correlation scenarios include nonzero bonds in qualification; zero-bond plans remain supported. These are explicit persistent stress assumptions, not estimated regime-transition probabilities. Mean real consumption, shortfalls, spending cuts and the 10th-percentile horizon wealth accompany fixed-horizon funding success.
 
-## 1. Architecture & Simulation Workflow
+The comparison disables optional jump/copula experiments, keeps the selected financial plan, and uses the ordinary joint core. Cases execute sequentially in one cancellable dedicated worker, with a 2,000-path cap and combined-allocation preflight. Input edits invalidate results immediately, and switching between market checks and allocation maps unmounts and cancels the previous comparison. Build/source/model/RNG identities, exact scenario hashes, success-count identities and paired statistics are checked before display. Wilson and paired Hoeffding intervals cover Monte Carlo sampling uncertainty only; they are not confidence bounds on future market assumptions. Spending cuts are shown because a dynamic policy can maintain funding at a lower lifestyle.
 
-### 1.1 Module Architecture
+The supported purpose is annual retirement adequacy and scenario comparison using explicit account, allocation and tax approximations. Futures/options trading, individual-security execution and exact wash-sale/tax-return replication are outside this scope. Account balances, taxable basis, annual taxes and funded spending still require consistent accounting. This scope decision does not establish empirical calibration.
 
-The engine is organized into focused, composable modules:
+The current model version is annual-cashflow-planning-25 with scenario schema 16 and assumption specification unqualified-annual-assumptions-v2. Historical evidence for earlier versions is retained separately from current qualification.
 
-| Module                  | File            | Responsibility                                                                                                        |
-| ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Simulation Core**     | `simulation.ts` | Single-path simulator — loops from `currentAge` → `deathAge` handling accumulation, retirement, and estate settlement |
-| **Monte Carlo**         | `monteCarlo.ts` | Orchestrates _N_ stochastic paths + 1 deterministic baseline; aggregates percentile statistics and path scrubber data |
-| **Market Math**         | `math.ts`       | Gaussian and Poisson RNG, market factor calculations, Jump-Diffusion model                                            |
-| **Copula / Dependence** | `dependence.ts` | Clayton Copula for asymmetric lower-tail dependence between asset classes                                             |
-| **Tax Engine**          | `taxEngine.ts`  | Progressive income tax with stacked capital gains, NIIT, Social Security taxation                                     |
-| **Lot Tracker**         | `portfolio.ts`  | Per-lot cost basis tracking with HIFO / FIFO / LOFO / LIFO selling strategies                                         |
-| **Spending Policies**   | `spending.ts`   | Fixed Real, Guyton-Klinger, and Vanguard Dynamic spending rules                                                       |
-| **Healthcare**          | `healthcare.ts` | Long-Term Care (LTC) shock modeling with actuarial probability                                                        |
-| **Mortality**           | `mortality.ts`  | Gompertz-Makeham survival curve for mortality-weighted success rates                                                  |
-| **RMD**                 | `rmd.ts`        | IRS Required Minimum Distribution divisors (Uniform Lifetime Table)                                                   |
+Automatic annual tax planning is the default. Withdrawal gross-ups infer an annual net-of-tax rate from the current plan's income and sources, using bounded corrections and a $25 times bracket-index funding tolerance. Small surpluses are reinvested, not consumed or discarded. Preferred Roth conversion room uses a bounded annual estimate rather than a search to fractions of a cent; it can leave some bracket room unused. Actual committed annual income still receives the modeled federal tax calculation, including account additional taxes. Detailed calculation retains the original numerical funding and conversion searches and is available in the spending settings. Links before schema 16 retain detailed planning unless explicitly changed. Neither setting changes market streams, stock/bond dependence, persistent CPI, spending rules, account eligibility, contribution caps or annual compounding.
 
-**Module dependency graph:**
+Automatic planning represents each asset by its annual market value and aggregate long-term basis. This is the same per-asset aggregate basis assumption already used by the planner, without per-lot prices, civil-date checks or immutable trial quote objects inside every path. Nonzero brokerage trading costs retain the detailed account books. Summary paths reuse a privately owned annual tax context; detailed baseline records retain independent frozen contexts and reconciled entries. These are annual planning simplifications, not claims of tax-return or forecast qualification.
 
-:::mermaid
-graph TD
-MC["monteCarlo.ts"] --> SIM["simulation.ts"]
-SIM --> MATH["math.ts"]
-SIM --> DEP["dependence.ts"]
-SIM --> TAX["taxEngine.ts"]
-SIM --> PORT["portfolio.ts"]
-SIM --> SPEND["spending.ts"]
-SIM --> HC["healthcare.ts"]
-SIM --> RMD["rmd.ts"]
-MC --> MORT["mortality.ts"]
-DEP --> MATH
+### Annual tax decisions and cost sensitivity
 
-style MC fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style SIM fill:#d94a4a,stroke:#8a2c2c,color:#fff
-style MATH fill:#6b8e23,stroke:#4a6310,color:#fff
-style DEP fill:#6b8e23,stroke:#4a6310,color:#fff
-style TAX fill:#b8860b,stroke:#8b6508,color:#fff
-style PORT fill:#b8860b,stroke:#8b6508,color:#fff
-style SPEND fill:#9370db,stroke:#6a4fb5,color:#fff
-style HC fill:#9370db,stroke:#6a4fb5,color:#fff
-style MORT fill:#9370db,stroke:#6a4fb5,color:#fff
-style RMD fill:#b8860b,stroke:#8b6508,color:#fff
+**Stress Testing → Taxes & costs** compares the selected plan with no Roth conversions, indexed 12% or 22% bracket filling, proportional withdrawals, proportional withdrawals with 12% filling, and fund expenses 0.50 percentage points higher. The fixed conversion target is replaced in bracket-only cases, while the selected conversion stop age, account eligibility, spending policy and full annual tax solver remain in force. The modeled bracket preference can be exceeded by mandatory income. These are finite policy comparisons, not a lifetime tax optimizer. Applying a policy requires an explicit action and reruns the ordinary simulation; the cost sensitivity is not an applyable policy.
 
-:::
+Each case uses 2,000 paired path IDs and the same market, inflation and care streams. Outcomes include funded consumption, portfolio-funded taxes, real shortfalls, spending cuts and the 10th-percentile estimated estate. External wage withholding is excluded from the portfolio-tax metric. Conversion cases without pretax saving or an eligible projection window reuse the selected reference; exact duplicate scenarios are not simulated again. Only the reference and one current sample batch are retained. Switching comparison views, editing inputs or starting a new main run cancels/invalidate results; exports include the complete source scenario and build identities.
 
-### 1.2 Dual-Mode Execution
+The descriptive outcome screen flags at least 1 percentage point of fixed-horizon success, 1% of average cumulative real consumption, $250 per retirement year of cumulative real shortfall/cuts, or 5% of the 10th-percentile estate with a $5,000 minimum difference. These practical thresholds prioritize review; they do not establish statistical significance, future confidence or a universally superior policy. Taxes alone do not trigger the outcome flag. Sample ranges remain visible and do not cover model uncertainty. There is no grid search or automatic selection of the lowest-tax plan.
 
-Every simulation path is executed by `runPath(params, isDeterministic)`. The boolean flag controls the noise profile across all stochastic dimensions:
+**Annual Fund Costs** applies `(1 - annualFundFee)` to each annual stock/bond gross growth factor in brokerage, pretax, Roth and HSA holdings. Cash is excluded. The same operation applies to generated and supplied annual markets. Costs reduce NAV and net investment gain without separately realizing a sale, creating a deduction or charging the ledger twice. Detailed annual rows/CSV show a nominal fund-cost estimate already included in net investment gain. This is an annual fund expense approximation; separately invoiced advisory fees, rebates and account-specific expense rates are outside this input. Use zero if return assumptions are already net of expenses. Zero is also the migration/default value, preserving prior financial paths. [SEC fund-expense guidance](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/mutual-fund-and-etf-fees-and-expenses-investor-bulletin), [IRS 2026 single-filer tax schedules](https://www.irs.gov/pub/irs-prior/p505--2026.pdf).
 
-| Dimension      | Deterministic Mode                                            | Stochastic Mode                                           |
-| -------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| Equity returns | `getGeometricRate(μ, σ)` — locked to geometric mean           | `getMarketFactor(μ, σ, z)` with Gaussian z-score          |
-| Bond returns   | `getGeometricRate(μ_b, σ_b)` — locked to geometric mean       | `getMarketFactor(μ_b, σ_b, z_b)` with independent z-score |
-| Inflation      | Fixed at `inflationRate` per year                             | Ornstein-Uhlenbeck process with mean reversion            |
-| Jump Diffusion | Disabled — no jumps applied                                   | Poisson-distributed crash events with log-normal severity |
-| Copula         | Bypassed — shocks array zeroed                                | Clayton Copula generates correlated uniform shocks        |
-| LTC shocks     | Expected-value model: `cost = P × baseCost` at mean start age | Random roll: `random() < P` per path                      |
+Annual brokerage income is a declared component of the total return, not additional growth: `taxableEquityYield` models qualified dividends and `taxableBondYield` ordinary taxable bond income on pre-return holdings. At the closing boundary, the distribution is capped at the asset NAV, reinvested within the existing total-return value and added to aggregate basis. This prevents taxing the same reinvested principal again on sale. Distribution taxes, capital-gain stacking, benefit taxation and NIIT use the ordinary annual solver. There is no contemporaneous tax on these distributions inside deferred, Roth or HSA accounts. Defaults and migrated links retain zero yields; the app explicitly flags that ongoing distribution taxes are omitted until yields are supplied. Qualified-dividend holding periods, nonqualified stock distributions, municipal exemptions and exact intra-year reinvestments are outside this annual aggregate approximation. Closing income and rebalancing can exceed the opening conversion-bracket preference. [IRS reinvested-dividend basis guidance](https://www.irs.gov/faqs/capital-gains-losses-and-sale-of-home/stocks-options-splits-traders), [Publication 550](https://www.irs.gov/publications/p550).
 
-> **Reproducibility guarantee:** Two calls to `runPath(params, true)` with identical parameters produce bitwise-identical output arrays. This is ensured by eliminating every `random()` call in deterministic mode, including the LTC shock roll in `HealthEngine`.
+The pipeline stays annual: beginning-year funding and conversion decisions, annual joint market/CPI growth, closing rebalancing/tax settlement, and the next boundary snapshot. It retains financially consequential tax brackets, capital-gain stacking, benefit taxation, account clocks, RMDs and inflation. It does not add daily trades, intrayear yield curves, tax-lot searches or fitted regime machinery. State taxes, Medicare surcharges and ACA subsidies remain outside the supported federal subset and must not be inferred from this policy check.
 
-### 1.3 Monte Carlo Orchestration
+### Annual financial implementation checkpoint
 
-`runMonteCarlo(params, N)` executes the following pipeline (default _N_ = 20,000):
+The production core now uses a nominal annual ledger. Each opening snapshot is followed by beginning-of-period income, externally funded contributions, distributions, a joint conversion/spending decision, market returns, and final tax settlement. The next snapshot is the closing boundary after all of those flows. A horizon of 70 to 72 processes two periods and produces three boundary snapshots. Tax-funding sales can occur at the closing boundary; that annual approximation does not model intra-year returns or payment deadlines.
 
-:::mermaid
-flowchart LR
-A["1. Run N stochastic paths"] --> B["2. Run 1 deterministic baseline"]
-B --> C["3. Percentile aggregation"]
-C --> D["4. Path scrubber extraction"]
-D --> E["5. Mortality weighting"]
+Detailed single-path and deterministic results expose annual records with opening/closing accounts, sources and uses, transfers, required/funded consumption, tax liability, external wage withholding, portfolio tax paid, unpaid tax, and conservation residuals. Stochastic batches retain the same accounting checks and summary values without retaining every transaction record. Failure means an unfunded spending or tax requirement; exactly funded terminal depletion can succeed.
 
-A -.- A1["N × runPath(params, false)"]
-B -.- B1["runPath(params, true)"]
-C -.- C1["P5, P10, P25, P50, P75, P90, P95"]
-D -.- D1["99 representative longitudinal paths"]
-E -.- E1["Gompertz-Makeham weighted success rate"]
+The interactive planner automatically applies the limited **2026 single-filer federal subset**, including standard and eligible age deductions, capital-gains stacking, NIIT, Social Security income feedback and capital-loss offsets/carryovers. Modeled pretax employee/HSA contributions reduce working income. The temporary senior deduction expires after 2028; the 1986 cohort does not receive it at retirement. Brackets and permanent deductions follow simulated CPI. Flat/basic/indexed variants remain explicit headless financial fixtures, without UI controls or imported overrides. State taxes, AMT, itemized deductions, credits and Medicare surcharges remain outside this subset.
 
-style A fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style B fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style C fill:#6b8e23,stroke:#4a6310,color:#fff
-style D fill:#6b8e23,stroke:#4a6310,color:#fff
-style E fill:#b8860b,stroke:#8b6508,color:#fff
+The interactive planner always starts in the current local calendar year and asks age on December 31 of that year. It uses annual periods, not a partial-year tax return. No opening-year or birth-date input is requested. Ages determine the birth cohort and conservative annual account-access boundaries. Brackets retain the named indexed 2026-law scenario; this is a law assumption, not a forecast of future legislation. Internal financial-rule/replay fixtures may specify a calendar year or basis to test independent examples; these overrides are not interactive planner settings.
 
-:::
+The rule references include [IRS 2026 inflation adjustments](https://www.irs.gov/irb/2025-45_IRB), [Social Security taxation](https://www.irs.gov/publications/p915), [investment gains/losses and holding periods](https://www.irs.gov/publications/p550), and the [senior deduction form](https://www.irs.gov/pub/irs-pdf/f1040s1a.pdf). These sources establish tax rules; they do not establish empirical market calibration.
 
-### 1.4 Single-Path Lifecycle
+Opening brokerage value is assumed to be twice original principal: 50% basis and 50% unrealized gain. This fixed planning assumption applies to both initial taxable assets. All realized brokerage gains/losses use long-term character, including annual modeled rebalancing and subsequent contributions; this is an annual planning approximation rather than a statement that every actual trade qualifies. New contributions add their full cash basis, price returns leave basis unchanged; declared reinvested distributions add basis, and proportional sales reduce aggregate basis. One weighted aggregate basis is retained per taxable asset; individual tax-lot selection is not simulated. Cash interest remains ordinary income. Legacy links adopt the current year, year-end age and 50% basis assumptions with a migration notice, while preserving supported Roth/HSA/deferred histories and their explicit access mode. No purchase dates or opening-basis controls appear in the UI. Aggregate loss offsets/carry do not verify security-level repurchase eligibility. The explicit headless `noBenefitStress` counterfactual denies aggregate capital-loss offsets, deductions and carry; it is a conservative sensitivity, not a wash-sale implementation.
 
-:::mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'fontFamily': 'sans-serif'}}}%%
-stateDiagram-v2
-direction LR
+Social Security now asks only the claiming age (62–70). The background estimate assumes covered work from age 26, backtracks past nominal salaries at 6.9% from current salary, and projects future pay at the selected salary growth (default 3.75%). Highest 35 years are averaged over 420 months, with zero years for shorter careers and an estimated 40-credit requirement. The 2026 covered-earnings cap, bend points and 90%/32%/15% PIA formula are used in opening-year purchasing power; CPI proxies wage indexing and future cap/bend-point evolution. This proxy is not a reconstructed SSA earnings record or exact cohort award. The initial estimate excludes earnings after claiming; subsequent earnings-record recomputation is not modeled. [SSA formula](https://www.ssa.gov/oact/cola/piaformula.html), [covered cap](https://www.ssa.gov/oact/cola/cbb.html).
 
-state "ACCUMULATION" as ACC {
-direction TB
-Salary: Salary Growth
-Contrib: Contributions
-Market1: Market Growth
-Roth: Roth Conversions
-Glide: Glidepath
+Cohort-based early/delayed claiming adjusts the PIA once. Annual wages alone enter the earnings test: the modeled 2026 limits are $24,480 below FRA and $65,160 in the fractional FRA year, indexed with CPI in later periods. Withheld whole-month equivalents receive credit at FRA. Uniform earnings before a fractional FRA and full-year claim payments are annual approximations; first-year monthly exceptions, exact withholding reconciliation and pre-horizon credits are not inferred. Federal benefit taxation uses benefits actually paid and the complete modeled annual income. Single retired-worker benefits are modeled; spouses/survivors remain outside scope. [SSA earnings test](https://www.ssa.gov/benefits/retirement/planner/whileworking.html).
 
-Salary --> Contrib
-Contrib --> Market1
-Market1 --> Roth
-Roth --> Glide
-}
+The personal baseline is the 1986 cohort (age 40 on December 31, 2026), $183,652 salary and 3.75% nominal future salary growth. Proportional account withdrawals remain optional: paired comparisons with automatic rollover did not establish consistent survival superiority across fixed-real and guardrail spending. This is a scenario-policy comparison, not a calibrated recommendation.
 
-state "RETIREMENT" as RET {
-direction TB
-Spend: Spending Policy
-Water: Withdrawal Waterfall
-RMD: RMDs (75+)
-Income: SS/Pension
-LTC: Healthcare/LTC
-Buffer: Cash Buffer
-Bracket: Bracket Filling
-Market2: Market Growth
+History-based Roth IRA access uses supplied remaining regular-contribution basis, conversion-year taxable/nontaxable components, and a first verified contribution tax year. Nonqualified draws consume regular basis, then conversions by year with taxable principal first, then earnings. The first-contribution qualification clock and each conversion's additional-tax clock are separate. Pending current-year conversions participate in contemporaneous withdrawal ordering. Unknown components are conservatively treated as nonqualified earnings until the verified clock and qualifying age/disability permit otherwise. Planned future contributions establish only their own modeled basis and clock; their contribution eligibility is still unverified. Designated Roth employer plans and inherited-account rules are outside this account type. [IRS Publication 590-B](https://www.irs.gov/publications/p590b).
 
-Spend --> Water
-Water --> RMD
-RMD --> Income
-Income --> LTC
-LTC --> Buffer
-Buffer --> Bracket
-Bracket --> Market2
-}
+HSA access separates supplied, paid, unreimbursed qualified expenses from nonmedical use. Receipt dates, establishment, qualification confirmations, prior reimbursement and prior deductions determine available nominal credit; credit is consumed once. A confirmed qualified subset of the annual healthcare base can be paid directly from HSA funds. Only expenses actually funded from other sources create later reimbursement credit. Generic premiums and care costs do not qualify automatically. Nonmedical amounts enter ordinary income and may incur the separate 20% additional tax; dated age/disability tests determine the modeled exception. Contributions and opening balances establish existence only by their modeled date, without backdating old receipts. [IRS Publication 969](https://www.irs.gov/publications/p969).
 
-state "ESTATE" as EST {
-direction TB
-StepUp: Step-up Basis
-HeirTax: Heir Tax
-Final: Estate Sum
+For otherwise unconfirmed employer-plan funds, the default planning policy assumes an eligible direct 401(k)-to-traditional-IRA rollover at the retirement boundary. The same deferred holdings remain invested, so this wrapper transition creates neither income nor a second asset balance. RMDs are taken first and excluded from the eligible rollover/conversion amount. The ledger/CSV report the rollover separately from taxable Roth conversions. IRA cash distributions before 59½ retain their additional tax; a rollover does not carry the employer-plan age-55 exception into an IRA. Each Roth conversion retains its own five-tax-year clock. Supplied confirmed IRA/plan access, separation dates and exceptions take precedence; explicitly disabling the assumption preserves conservative unavailable-plan behavior. Working-year access is not inferred. This is a scenario assumption, not a claim of verified employer-plan permission. [IRS rollover rules](https://www.irs.gov/retirement-plans/plan-participant-employee/rollovers-of-retirement-plan-and-ira-distributions).
 
-StepUp --> HeirTax
-HeirTax --> Final
-}
+Account quote trials do not consume basis or receipts. The chosen decision checks account, lot and ledger revisions before committing. Ordinary income and additional taxes remain separate, and the annual result records Roth component distributions, HSA qualified/nonmedical amounts, and each account's additional tax. Legacy illustrative access retains its explicit unqualified treatment and ignores supplied history. These rules cover the named account subset and supplied eligibility only; they do not replace verification with the account administrator.
 
-ACC --> RET
-RET --> EST
-:::
+### External savings, spending and housing
 
----
+**Annual $** sets after-tax living spending in today's (opening-year) dollars. The first retirement period multiplies this goal by cumulative CPI since the opening year; fixed-real spending then follows CPI annually. Its target is independent of salary and portfolio size, so asset, market and tax comparisons can hold the intended lifestyle constant. Portfolio % and Salary % remain available, with the previous default unchanged. Separately modeled healthcare and taxes are additional funding requirements; do not include healthcare in both budgets. Dynamic policies may adjust the living goal, and the essential floor still applies.
 
-## 2. Market Return & Risk Modeling
+The Strategy panel exposes the existing additional healthcare budget and healthcare cost growth. A zero budget disables baseline healthcare costs so users can include them in living spending instead; optional care-event costs remain separate. Healthcare costs grow from the opening year at the selected medical rate, including working years before retirement. Neither budget input establishes HSA eligibility or computes insurance assistance or surcharges.
 
-Traditional Monte Carlo simulators use simple log-normal random walks, which structurally fail to model crash severity ("fat tails") and cross-asset contagion. QuantumFire replaces this with a multi-factor risk engine.
+Salary supplies tax and benefit context; it is not deposited into the portfolio. Planned employee savings are externally funded. The interactive annual-limits policy caps regular pretax employee saving at the lesser of wages and $24,500, and total employee/employer saving at the lesser of wages and $72,000. Employer percentages apply only to the $360,000 2026 eligible compensation base, indexed with CPI; the excluded amount is recorded. It excludes 401(k) catch-ups, including mandatory Roth catch-up classification. Roth IRA saving is capped at $7,500 plus $1,100 at age 50+, and available modeled compensation after the employee deferral. HSA saving uses the single-person $4,400 cap plus the unindexed $1,000 age-55 catch-up. Regular limits follow CPI in future projected years as a constant-real-law assumption. Excess planned individual saving goes to brokerage; excluded employer saving is not invented as household cash. Eligibility, Roth income limits, HDHP/Medicare coverage months, multiple plans, backdoor contributions and vesting must be verified externally. The explicit headless unconstrained mode exists for arithmetic fixtures. [IRS retirement limits](https://www.irs.gov/retirement-plans/cola-increases-for-dollar-limitations-on-benefits-and-contributions), [HSA 2026 limits](https://www.irs.gov/irb/2025-21_IRB).
 
-### 2.1 Base Model: Geometric Brownian Motion (GBM)
+Fixed-real spending indexes the initial retirement target. **Simple Spending Guardrails** (legacy schema ID `guytonKlinger`) compares the previous nominal target/portfolio with the configured withdrawal-rate thresholds: above the preservation threshold it cuts the previous target and skips CPI; below the prosperity threshold it raises the target then applies CPI; otherwise it applies CPI. It does not implement the complete published Guyton–Klinger rules. Vanguard-style spending clamps current wealth times the initial rate between the previous target indexed by CPI and the selected real floor/ceiling. Neither policy guarantees purchasing-power adequacy.
 
-**Continuous-time SDE:**
+The optional essential-spending floor is in opening-year dollars and excludes separately modeled healthcare. It applies after the policy target is calculated. Zero permits a dynamic target to reach zero. Cumulative real target cuts, cut years and the largest reduction compare the target with initial retirement purchasing power, before funding shortfalls. Essential-floor shortfall measures actual unfunded floor consumption. A high conditional success rate with large target cuts is not preservation of the initial lifestyle.
 
-$$dS_t = \mu S_t \, dt + \sigma S_t \, dW_t$$
+Downsizing deposits supplied **net** cash once at the selected annual boundary, after any mortgage payoff, sale tax/costs and replacement housing. Those quantities are not independently calculated. Ongoing housing costs belong in the spending target. No separate property value is added to investment wealth or estate.
 
-**Discrete annual implementation** (`math.ts`):
+The UI starts with a 5,000-path preview and permits up to 40,000 paths using the Detailed setting. The selector, state updates and interactive worker controller enforce this capacity policy. The existing headless replay domain remains available for reproducing archived evidence. Allocation, market and tax batches keep their 500/2,000-path resource limits. Fixed-horizon adequacy outside the strategy grid retains its existing sampling interval.
 
-```text
-geometricRate = exp(ln(1 + μ) − ½σ²)           // deterministic drift
-marketFactor  = exp(ln(1 + μ) − ½σ² + σ × z)  // stochastic, z ~ N(0,1)
+Strategy sensitivity cells show the same mortality-weighted success metric as the headline: one minus first-shortfall probability weighted by conditional survival to the closing age of that period, capped at the selected horizon. The same SSA period survival illustration and age support apply. The grid preserves the selected spending policy and glidepath; portfolio withdrawal rates are 2.5%, 3.0%, 3.5%, 4.0%, 4.5%, 5.0% and 5.5%. Annual-dollar and salary-replacement strategies retain their corresponding spending axes. All cells reuse the same root/path/component random-stream IDs. Cells contain no sampling intervals, bounds or selected-plan deltas, and no separate reference scenario is simulated. Input or precision changes discard prior results.
+
+The estimated Pareto frontier maximizes the displayed spending axis and mortality-weighted success over the tested grid. A cell is dominated when another has at least as high a spending target and success score, with a strict improvement in either. Tied nondominated cells remain on the frontier. Bond weight is a decision variable, not a maximization or minimization objective. Flags use unrounded scores and are recomputed over the entire array after merging parallel chunks. Outlines and diamond markers identify the frontier; colors use the absolute success scale. This finite simulated frontier is conditional on the grid, assumptions and selected random streams.
+
+Heatmap sampling uses the ordinary production financial runner while retaining first-shortfall counts by closing age for lifespan weighting. It omits unused chart aggregation. Conversion trial effects and account-access commit checks remain unchanged. The version-2 heatmap metadata identifies the metric, survival source, build and scenario, and response validation checks each score, scenario and frontier flag before display.
+
+Browser simulations use a bounded pool of up to eight compute workers, sized by path count, reported cores and a combined memory preflight. A worker receives at least 2,500 paths; the 5,000-path preview remains serial on devices reporting fewer than four cores. Heatmaps retain their two-worker cell partition. Child ranges retain original global path IDs. The coordinator merges raw wealth/CPI/outcome samples in original order before ordinary aggregation; it never averages worker quantiles. Children transfer buffers and terminate on completion, partial creation, error or timeout before serial fallback in the owned, cancellable dedicated worker. A new main simulation cancels an active comparison, so two pools do not run together. Unsupported environments recover through the ordinary controller; financial calculations never fall back to the main UI thread.
+
+The source-order or proportional withdrawal policy is fixed when preparing the scenario runner. Each year supplies current cash priorities, balances, tax income and account eligibility to that same policy. Funding trials reuse one validated annual tax basis and a private five-account scratch vector; only the chosen withdrawal/conversion receives a complete commitment plan and account-history quotes. Verified zero-withdrawal accumulation years bypass trial-plan construction. Annual taxes, required distributions, access rules, source boundaries, conversion caps and solver tolerances remain explicit.
+
+
+Cohort RMDs use the prior December 31 balance and the single-owner Uniform Lifetime table. An explicit eligible current-employer plan setting may defer while working; IRA and former-employer funds cannot use that setting. The first RMD is taken in its required year. The [verified final IRS regulation](https://www.irs.gov/irb/2024-33_IRB) reserves the 1959 cohort, so age 73 is a named proposed-rule assumption with an age-75 sensitivity. Inherited accounts, the younger-spouse table and mixed-plan aggregation are unavailable. Retired-worker Social Security factors use [SSA's cohort FRA](https://www.ssa.gov/oact/progdata/nra.html) and monthly reduction/delayed-credit formulas. Supplied January 1 birthdays in history-based mode use SSA's preceding birth-year convention and the separate income-tax age convention; annual account-access ages remain distribution-boundary ages. An input may represent PIA or an already adjusted award; the latter is not adjusted twice. Annual payments and simulated-CPI COLA remain approximations. The interactive single-worker estimate uses an annual earnings-test withholding proxy for pre-FRA wages and credits whole equivalent withheld months at full retirement age. Exact claim-month and first-year monthly exceptions, historical withheld-month credits and post-claim earnings recomputation remain outside this approximation. Pension nominal/CPI treatment is explicit.
+
+The retained headline is a mortality-weighted **illustration**. It uses the published [SSA 2023 period table in the 2026 Trustees Report](https://www.ssa.gov/OACT/STATS/table4c6.html), averaging male and female survival conditional on current age with equal initial weights. Survival within a fractional age uses constant force. First-failure closing-age weights assume independence from markets/care and truncate at the selected horizon. This is not a birth-cohort, household or lifetime-adequacy forecast. It is unavailable beyond the table's age-120 boundary; fixed-horizon results remain valid. Assess long-life horizons separately, regardless of a favorable weighted headline.
+
+Fixed-horizon adequacy and its 95% Monte Carlo sampling interval are separately labeled. The interval applies to the fixed-horizon sample count, not the weighted headline. Separate positive-wealth and first-shortfall/depletion measures remain available. Positive-wealth counts use the ledger's $0.01 nominal depletion tolerance, evaluated with each path's realized CPI; sub-cent floating-point residues do not count as surviving wealth. This does not round or erase holdings, alter percentile wealth, or change funded-spending success. Gross closing wealth and the approximate after-tax estate distribution are distinct. The estate estimate uses the chosen basis step-up and fixed heir haircut; it does not model a beneficiary distribution schedule or estate tax.
+
+The wealth chart defaults to a logarithmic Y-axis starting at $100,000 when visible wealth reaches that amount. Smaller portfolios use a lower decade floor; all-zero or sub-dollar-only series use a linear axis. The sole shaded range is the marginal 10th–90th percentile band. Values below the floor are clipped from the view, with lines interrupted and the lower band bounded at the floor; tooltips retain the actual values. These display choices do not change financial results or success counts.
+
+The path scrubber selects one actual simulation at the nearest terminal-wealth order rank, with stable path-ID ties, root seed and path seed. It does not average nearby paths. A detailed path can be regenerated with regenerateSelectedPath. Market crash counts use annual equity total returns at or below -15%; wealth drawdowns include cash flows. Realized inflation is the geometric annualized change of the path's actual price index. Marginal wealth quantiles use linear interpolation and need not equal a selected order-statistic path.
+
+The table and CSV share a deterministic nominal tax-year ledger, retaining an opening row and all completed periods, even after depletion. They distinguish required/funded consumption, taxes, distributions, RMDs, conversions and cash. Roth component and HSA qualified/nonmedical columns separate tax treatment; direct HSA medical payments count once in consumption and distributions. Wages are tax context in the externally funded savings mode. The real-wealth fan chart and the nominal ledger are labeled separately. Account charts include cash without folding it into brokerage. The net-worth chart shades only the 10th–90th percentile range; median and baseline are lines without additional area fills. Its default log view clips the range at a $100,000 display floor for large portfolios, adapts the floor for smaller portfolios, and breaks lines below that floor. The LOG SCALE badge explains the floor on hover while reserving its layout slot; controls and legend occupy separate rows. Tooltips retain actual wealth and identify the same 10th–90th percentile range. Sub-dollar depletion residuals cannot anchor the log domain. The linear view retains the complete zero-inclusive range; the user's scale selection survives band toggles. CSV includes scenario/model provenance and metric definitions, with the supplied scenario/history JSON in the opening row. Share links and CSV therefore contain the history the user supplied; supporting receipt documents are not uploaded by this editor.
+
+Monte Carlo retains two full path-by-year arrays (wealth and realized CPI), plus per-path outcome totals and bounded selected paths. Detailed runs retain account/flow series and full ledgers. The optional production profiling observer records actual execution-stage timings and retained typed-array byte counts without changing the result or random stream. Those counts are not peak process/browser memory. The pre-allocation estimate includes retained arrays, per-path auxiliaries and a safety allowance under a 512 MiB budget. This is an allocation bound, not a native-device capacity or latency qualification. Versioned path/year/component streams now isolate diffusion, inflation, dependence sampling, jump counts/severities and lifetime care draws. Path seeds depend only on root seed and path ID; annual streams reset from stable component/year identifiers. Changing care or an unrelated optional feature cannot consume market randomness. Different economic laws still change their intended shocks. Heatmaps reuse these path IDs across allocations and spending targets.
+
+## Run identity and replay
+
+Results, heatmap comparisons and CSV provenance record the model, scenario schema, assumption-specification ID, RNG, root seed, path count and scenario identity. Build metadata adds SHA256 digests of declared runtime/build inputs, the dependency lock, the assumption specification, the resolved public environment and defines, plus compiler versions and a content-derived build recipe ID. The current assumption specification is explicitly unqualified; assigning an identity does not calibrate a model. Worker requests and accepted responses must match the application's build identity.
+
+Production `build-manifest.json` lists the declared input files and exact emitted asset SHA256 digests and sizes. The result's `executionArtifact` joins its coordinator worker to that asset list; child worker assets are also listed and referenced by the coordinator bundle. `buildSpecId` identifies the recipe, not a self-referential hash of the compiled bundle; the manifest excludes its own digest. CSS scanning explicitly includes application source and the entry HTML, excluding surrounding private snapshots. The input scope excludes tests, documentation, private evidence and installed dependency bytes. The lock and compiler versions do not attest installed transitive dependency contents or undeclared external build environment. Preserve the manifest with its matching assets for artifact verification.
+
+Development results identify the mutable source snapshot and worker module, with no immutable compiled-asset claim. Relevant source additions, changes and deletions reload the application so old and new bindings cannot be mixed. Source imports compiled without the identity integration remain usable in Node but are labeled `unbound`, with null build digests. Browser runs require a bound identity.
+
+A browser-free build uses the same engine and binds a separate headless recipe:
+
+```powershell
+npm run build:headless -- .workspace/headless-replay
 ```
 
-The deterministic path tracks the _median_ of the log-normal distribution, which is the most probable long-run growth trajectory (the geometric mean).
+The output directory must be new or empty; the builder does not clear existing artifacts. Import `headless-engine.mjs` from Node and pass the retained scenario, count and seed:
 
-Random z-scores are drawn via the **Box-Muller transform** in `gaussianRandom()`.
-
-### 2.2 Merton Jump-Diffusion
-
-**Theory.** Equity markets experience sudden, discontinuous shocks — crashes, flash events, liquidity crises — that continuous Brownian motion cannot model. The Merton Jump-Diffusion augments GBM with a compound Poisson process to inject rare, severe negative shocks.
-
-**SDE:**
-
-$$dS_t = (\mu - \lambda \bar{k}) S_t \, dt + \sigma S_t \, dW_t + S_t \, dJ_t$$
-
-where $J_t$ is a compound Poisson process with intensity $\lambda$ and each jump magnitude $Y_i \sim \mathcal{N}(\mu_j, \sigma_j^2)$ in log space.
-
-**Algorithm** (`math.ts → getJumpDiffusionFactor()`):
-
-1. Sample the number of jumps this year: $N \sim \text{Poisson}(\lambda)$
-2. For each jump $i$, draw the log-severity: $y_i \sim \mathcal{N}(\mu_j, \sigma_j)$
-3. Compute the cumulative jump multiplier: $J = \prod_{i=1}^{N} e^{y_i}$
-4. Multiply into the base GBM factor: `finalFactor = marketFactor × J`
-
-Poisson sampling uses the **Knuth algorithm**:
-
-```text
-// Knuth's Poisson Sampling Algorithm
-L = exp(-λ)
-k = 0
-p = 1
-
-do:
-    k = k + 1
-    p = p × random(0, 1)
-while p > L
-
-return k - 1
+```js
+import {runMonteCarlo, assertValidResult} from "./.workspace/headless-replay/headless-engine.mjs";
+const result = runMonteCarlo(scenario, provenance.simulationsRun, provenance.seed);
+assertValidResult(result);
 ```
 
-**Default parameters:**
+The CSV's opening `scenario_json` and its `provenance_json` retain those inputs for generated-market runs. Supplied-market replay additionally requires the original tape identified by its source metadata and semantic fingerprint. Headless and browser builds intentionally have different build identities; compare financial outputs when reproducing a run, rather than treating their provenance objects as interchangeable. Reproducing an older model requires its matching source, dependencies, assumptions and inputs.
 
-| Parameter       | Symbol | Default | Rationale                                                              |
-| --------------- | :----: | :-----: | ---------------------------------------------------------------------- |
-| Jump Intensity  |   λ    |  0.10   | ≈ 1 severe crash per decade (matches historical bear market frequency) |
-| Jump Mean       |  μ_j   |  −0.20  | Average crash magnitude of −20% in log space                           |
-| Jump Volatility |  σ_j   |  0.05   | Crash severity ranges from roughly −10% to −30%+                       |
+## Portfolio allocation
 
-> **Deterministic bypass:** When `isDeterministic = true`, the engine uses `getGeometricRate()` with `zScore = 0`, completely bypassing all jump components.
+The equity/bond target applies inside brokerage, pretax retirement, Roth IRA and HSA accounts. The interactive planner holds no cash reserve. Imported opening cash is invested at the initial allocation with full principal basis, rather than the legacy brokerage gain ratio. After opening consumption and tax, surplus benefits and RMDs buy underweight brokerage holdings before returns. Closing refunds/solver surplus are invested after returns and receive no elapsed-period growth. Transient settlement cash is an accounting flow, not an idle holding. Explicit headless reserve fixtures remain supported. The same allocation in every account is a planning policy, not a tax-location optimizer; distributions/yields are not separately decomposed.
 
-### 2.3 Multi-Asset Correlation: Clayton Copula
+Brokerage retains equity and bond values and aggregate basis in each asset. Allocation selects which asset is sold; sales use proportional aggregate basis and long-term gain treatment. After annual consumption and returns, a nonfinal closing rebalance targets the following opening age. Realized gains/losses enter full-year taxes, including any gains from tax-funding sales. Rebalancing does not eliminate capital-gains taxes. Retirement/HSA internal rebalancing creates no household receipt. The final horizon has no gratuitous next-period rebalance.
 
-**Theory.** During extreme market stress, cross-asset correlations spike toward 1.0 — diversification fails precisely when it's needed most. Simple Cholesky decomposition of a correlation matrix models _linear_ dependence but cannot capture asymmetric _tail_ dependence (lower-tail clustering without upper-tail clustering).
+Detailed annual records contain opening, pre-return and closing holdings in each invested account. The table/CSV show invested equity/bonds, target and realized bond weights, and the cash-inclusive liquid-asset bond weight. A percentage with no corresponding assets is left blank. CSV allocation_json retains each account's positions and brokerage rebalance transactions. Reported rebalancing sales/retirement turnover are one-sided notional amounts, not portfolio outflows.
 
-**Clayton copula CDF:**
+Initial holdings split market value and 50% basis across the two instruments without inventing an opening taxable trade. Contributions and opening funding use the annual opening boundary; returns, rebalancing and final tax settlement use the closing boundary. Recorded dates describe annual ordering only and do not determine gain character in the long-term planning model. Purchase-history questions, arbitrary intra-year execution and wash-sale replication are outside scope.
 
-$$C(u_1, u_2; \theta) = \left(u_1^{-\theta} + u_2^{-\theta} - 1\right)^{-1/\theta}$$
+Brokerage purchase and sale costs are explicit proportional scenario rates, defaulting to zero. They apply to market notional, with purchase rate supported from 0 to 10 and sale rate from 0 to 0.95 as computational stress bounds, not calibrated estimates. For cash budget C and purchase rate b, acquired market value is C/(1+b) and basis is C. For gross sale S and sale rate s, net proceeds are S(1-s); the sold lots realize those proceeds minus their basis. Costs can turn a small gross gain into a net loss. These expenses enter gain/loss calculations rather than ordinary-income deductions. [IRS Publication 550](https://www.irs.gov/publications/p550).
 
-- $\theta > 0$ controls the strength of lower-tail dependence
-- As $\theta \to \infty$: perfect comonotonicity in the lower tail
-- As $\theta \to 0$: independence
-- **Kendall's tau** (rank correlation): $\tau = \theta / (\theta + 2)$
+Contributions and invested housing proceeds credit their full external cash amount, then pay acquisition cost once, leaving the net purchased value invested. The withdrawal/tax solver uses gross account reductions minus selling costs and complete tax settlement as available cash. Reserve refills target net proceeds. Rebalancing solves for the target weight after both trade legs' expenses, creates new basis equal to the reinvested net sale proceeds, and records both costs as external brokerage uses. Opening market values/basis are already supplied holdings and do not incur a new acquisition fee. The table/CSV's brokerage trading cost is included in external uses; rebalance cost is a subset, not an additional expense.
 
-**Algorithm** (`dependence.ts → generateCorrelatedShocks()`):
+Interactive brokerage trades assume zero commission; purchase/sale cost, RMD-deferral and special-cohort controls are removed. Age-based single-owner RMD rules follow the inferred birth cohort automatically (age 75 for the 1986 cohort). Cost-rate mechanics remain only for explicit headless sensitivity/oracle cases; imports discard those overrides. Fund/adviser expenses are not commissions and may be reflected once in a net-return assumption. Individual-security identity and wash-sale replication remain outside the annual planning scope.
 
-| Step | Operation                                                                               |
-| ---- | --------------------------------------------------------------------------------------- |
-| 1    | Draw $u_1 \sim \text{Uniform}(0,1)$ and $t \sim \text{Uniform}(0,1)$                    |
-| 2    | Compute $u_2 = u_1 \left(t^{-\theta/(\theta+1)} - 1 + u_1^{-\theta}\right)^{-1/\theta}$ |
-| 3    | Repeat to generate 4 copula-linked uniforms (one per asset class)                       |
-| 4    | Convert uniforms to normal z-scores via the **inverse CDF** (`normInv()`)               |
+Current share links omit derived calendar/basis, tax, contribution-policy, commission/RMD and Social Security estimate fields; exports retain the actual assumptions used. Older links migrate with a notice. Supplied account history/access and explicitly disabled retirement-rollover assumptions are retained. Versions before v5 preserve explicitly illustrative account access. Schema 13 adds contribution caps, signed dependence, uncensored log-CPI dynamics, spending-cut/floor outcomes and the SSA period-table reference. Earlier numerical results can change. RNG version mulberry32-path-year-component-v2 isolates path/year/component streams; reproducing an older seeded result requires its original model and RNG version.
 
-The `normInv()` function implements the **Beasley-Springer-Moro rational approximation**, accurate to ~7 decimal places across the full (0, 1) range.
+Monte Carlo batches close the same reconciled ledger to scalar totals without copying account/transaction trees that they discard. The baseline and regenerated selected paths retain complete records. This optimization preserves complete seeded results in checked comparisons and does not change the market law, tax rules, or required-consumption definition.
 
-**Shock assignment:**
+## Capability boundaries
 
-|    Index    | Asset Class     |
-| :---------: | --------------- |
-| `shocks[0]` | Taxable equity  |
-| `shocks[1]` | Deferred equity |
-| `shocks[2]` | Bonds           |
-| `shocks[3]` | Roth equity     |
+| Area | Current behavior | Qualification boundary |
+| --- | --- | --- |
+| Calendar | Current calendar year, age on December 31, conservative annual access ages | No monthly transactions/benefits, partial tax-year history, or intra-year optimization |
+| Funding | Reconciled nominal accounts; bounded immutable sale/conversion/tax decision | Named federal subset and supplied access assumptions only |
+| Allocation | Proportional equity/bond target in all invested accounts, allocation-aware flows and dated annual taxable rebalancing with configured brokerage costs | Assumes both instruments are available; exact security execution/wash replication is outside scope |
+| Taxable account | 50% opening basis, full basis for contributions and reinvested distributions, proportional aggregate sales, long-term gains/losses and carryovers, declared qualified stock dividends and ordinary bond income | Weighted aggregate principal and long-term gains; no individual opening lots, intra-year trading, nonqualified stock distributions or municipal exemptions |
+| Cash | No retained cash in interactive planning; surplus invested at the selected mix | Explicit reserve/yield cases remain headless sensitivity fixtures |
+| Roth | Supplied contribution/conversion history, separate clocks, ordering, earnings and additional tax | Roth IRA only; unknown history remains conservative |
+| HSA | Paid qualified credits/direct medical payment, nonmedical ordinary income and dated additional tax | Supplied confirmations; contribution/coverage eligibility and complete expense taxonomy remain unqualified |
+| Deferred access | Assumed direct IRA rollover at retirement for unconfirmed employer plans; supplied confirmed access takes precedence | Early IRA cash tax and separate Roth conversion clocks remain; mixed/inherited/SIMPLE/457 accounts unsupported |
+| Contributions | Eligible externally funded deposits, regular individual limits and employer aggregate cap, employee excess redirected | Affordability, MAGI/coverage, catch-ups for 401k, multiple plans and vesting are unverified |
+| Housing | User-specified net cash injection to brokerage | No separate property, debt, replacement cost or sale tax calculation |
+| Spending | Fixed real, Simple Spending Guardrails, Vanguard-style real bounds, optional essential floor and actual cut/shortfall outcomes | Simplified annual rules; no complete published Guyton–Klinger fidelity or optimal-policy claim |
+| Longevity | Fixed horizon/long-life scenarios plus conditional SSA period-table illustration | No calibrated cohort/household survival or linked care/death model |
+| Healthcare | User base cost/inflation, confirmed qualified medical subset, experimental LTC event | No Medicare/IRMAA lookback or calibrated cost/care model |
+| Empirical assessment | Frozen source checks, production-ledger replay and independent recurrence, rolling cohorts, moving blocks, retrospective distribution/rolling forecast checks and stresses | Previously exposed history; overlapping cohorts are dependent; fixed model failed parts of history; no future probability qualification |
 
-**Default parameters:**
+## Current market law and units
 
-| Parameter    | Symbol | Default | Rationale                                          |
-| ------------ | :----: | :-----: | -------------------------------------------------- |
-| Copula Theta |   θ    |   2.0   | Moderate lower-tail dependence (Kendall's τ = 0.5) |
+The ordinary planning model uses M0 with conditional market assumptions. Equity nominal simple-return means are user assumptions. A lognormal diffusion uses continuous log volatility, with log drift log(1 + meanReturn) minus one-half diffusion variance. The optional Poisson normal log-jump law subtracts lambda times (exp(jumpMean + jumpVol squared / 2) - 1) from continuous log drift to preserve the specified arithmetic expected simple return. The deterministic reference compounds expected log growth, including expected log jumps; it is not a guarantee of mean or median portfolio wealth after taxes and cash flows.
 
-> **Without copula:** All equity buckets share a single z-score; the bond z-score is drawn independently.
+The default family uses signed Gaussian innovation correlations between stock/bond log total returns and log-CPI growth. The three correlations must form a positive definite matrix. CPI log growth follows `x[t] = mu + (1-a)*(x[t-1]-mu) + sigma*z[t]`, with `mu = log(1+target) - sigma^2/(2*(1-(1-a)^2))`. Thus the stationary arithmetic CPI target matches the selected rate; the opening state starts at log(1+target). Gross CPI growth stays positive and deflation is allowed without clipping. Asset serial dependence, changing correlations, structural regimes and valuation/labor dynamics are not fitted.
 
-### 2.4 Stochastic Inflation: Ornstein-Uhlenbeck Process
+The optional two-asset Clayton dependence remains an unfitted, nonnegative lower-tail comparator. It overrides Gaussian asset/CPI correlations and uses independently seeded CPI innovations. Optional independent equity jumps retain the signed Gaussian base innovations. Jumps and Clayton are disabled by default and do not constitute a proven tail model. The interactive planner has no retained cash-yield process.
 
-**Theory.** Inflation is persistent (serially correlated) but mean-reverting. Assuming flat 2.5% inflation across 30 years ignores the devastating portfolio impact of stagflationary episodes where inflation surges _while_ equities crash.
+The optional historical-reference preset derives aggregate parameters from 98 annual US large-cap/Treasury total-return observations and December CPI, 1928–2025. [NYU compiled returns](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSPX.html) include dividends for equity and coupon/price returns for ten-year Treasuries; this bond proxy is not an aggregate bond fund or a rate-pricing model. [BLS CPI-U](https://www.bls.gov/cpi/data.htm) uses unadjusted December levels. The bill-rate proxy is excluded from fitted/replayed cash returns. Source definitions, hashes and permitted aggregate parameters are distributed; raw market series stay private under their source-use boundaries.
 
-**Vasicek/OU SDE:**
+All historical years were already exposed. A locked retrospective exercise fits 1928–1999 and assesses 2000–2025, plus expanding-window one-year forecasts after at least 40 years. CPI volatility and stock/bond correlation fell outside 95% simulated-window bands. Rolling nominal bond 90% intervals covered approximately 72% of observed years; signed dependence did not improve average rolling log score over independent innovations. These findings rule out calling the reference a qualified forecast. Keep historical/block-sequence, lower-real-return, parameter, fee and long-life stresses alongside conditional Monte Carlo outcomes. Parameter resampling ranges are historical sensitivities, not joint future confidence regions. `scripts/assess-annual-market.py` reruns the statistical assessment with a supplied private joint CSV; it never downloads or redistributes the series.
 
-$$dr_t = a(b - r_t) \, dt + \sigma \, dW_t$$
+### Medical and care scenarios
 
-|  Symbol  | Meaning                         | Default |
-| :------: | ------------------------------- | :-----: |
-|  $r_t$   | Current inflation rate          |    —    |
-|   $b$    | Long-run mean (`inflationRate`) |  0.025  |
-|   $a$    | Mean-reversion speed            |   0.3   |
-| $\sigma$ | Inflation volatility            |  0.015  |
+Annual baseline medical costs and care costs both grow from today's declared amounts at the selected healthcare inflation rate, including when baseline medical spending is disabled. Costs are funded through the ordinary tax-aware ledger; supplied eligible HSA credits/direct medical amounts follow their separate rules.
 
-**Discrete annual implementation** (`simulation.ts`):
+Healthcare is a user-supplied annual out-of-pocket budget. Users can include expected premiums and applicable surcharges, net of any expected insurance assistance, in that budget. ACA eligibility/subsidies and Medicare income surcharges are intentionally left to personal cost planning; automatic calculations are not required for completing this simulator. They are not assumed to be universally immaterial: extra modeling is warranted only for a supported use case where it materially changes annual retirement spending or funding. The core does not infer premium schedules, an IRMAA income lookback, insurance reimbursements, Medicaid eligibility or geography-specific costs. Including a cost in the healthcare budget does not establish its eligibility for HSA treatment.
 
-```text
-// Mean-Reverting Ornstein-Uhlenbeck Process
-z = normalRandom(0, 1)
+Care draws one independent candidate event, then rounded normal onset with standard deviation three years around the selected mean. Declared full-year costs run for the selected duration only inside modeled retirement periods; an out-of-horizon onset can produce no cost. The legacy `ltcShockLifetimeProbability` name denotes candidate-event probability, not realized in-horizon incidence. No mortality, household, disability-transition or insurance dependence is inferred. Deterministic/replay `expectedCost` mode places probability-weighted cost at mean onset; it is not the mean stochastic cash flow under uncertain onset and horizon truncation.
 
-inflationChange = reversionSpeed × (longRunMean − currentInflation) + volatility × z
-currentInflation = max(-0.02, currentInflation + inflationChange)  // Floor at -2%
+Stress examples use $100,000–$150,000 annual cost, three to five years, and alternative onset ages. They are declared scenarios. For scale, [CareScout's 2025 survey](https://www.carescout.com/cost-of-care) reports national annual medians of $80,080 for nonmedical home care at 44 hours/week and $129,575 for a private nursing-home room. Those medians do not establish personal cost or event probability. [HHS/ASPE](https://aspe.hhs.gov/reports/ltss-older-americans-risks-financing-2022) distinguishes significant LTSS need from paid care and shows duration risk; no single headline incidence is transplanted into this independent event model.
 
-cumulativeInflationMultiplier = cumulativeInflationMultiplier × (1 + currentInflation)
-```
+The interactive planner sets the legacy residual brokerage tax drag to zero. Its gain taxes arise from aggregate realized gains, avoiding an additional blanket charge on annual returns. Declared qualified stock-dividend and ordinary taxable bond-income yields are modeled annually as components of total return, with reinvested principal added to basis and the annual tax bill funded. Zero yields omit these ongoing distributions. Market assumptions must use a consistent total-return/expense definition.
 
-> **Floor constraint:** Inflation is hard-floored at −2% to prevent unrealistic persistent deflation spirals.
->
-> **Deterministic bypass:** When `isDeterministic = true`, inflation is fixed at the configured `inflationRate` per year — no OU shocks applied.
+## Execution and reproducibility
 
-### 2.5 Glidepath & Asset Allocation
+The retiree-facing table shows completed retirement years of the deterministic baseline in today's dollars. Investment cash is net cash removed from investments for spending/taxes, after netting Social Security/pension and same-year reinvestment; it is not gross RMDs, internal conversions or reinvested dividends. It is shown before tax. Spendable income adds actual benefits/pension and subtracts actual tax cash payments; any surplus remains invested. Lifetime totals cover the projected retirement years, not an unobserved past history or independently aggregated Monte Carlo medians. Consumption and benefits use opening CPI; tax payments/refunds use their actual opening/closing annual boundary, and savings left uses closing CPI. The simple CSV matches this view; the full nominal audit ledger remains available through More → Detailed ledger CSV.
 
-**Theory.** A declining equity allocation ("glide path") approaching retirement reduces SORR exposure while maintaining enough growth to sustain a 30-year withdrawal plan.
+Automatic planning compiles ordinary-income and capital-gains rate bands once per runner. Each annual funding decision estimates a net cash requirement using that path's actual income, CPI, brokerage sale gains and eligible source mix, then verifies the modeled annual liability and makes bounded corrections. Source/tax cliffs retain the safeguarded funding fallback. These are funding estimates; selected transactions still receive the supported federal tax calculation. Conversion budgets and bracket preferences retain their existing policy.
 
-**Pre-retirement (linear interpolation):**
+Monte Carlo summary paths apply funding and annual spending as scalar cash-flow batches while retaining annual wealth reconciliation and shortfalls. Pretax, Roth and HSA wrappers use scalar balances and share a weighted stock/bond growth factor when aligned to the common target; drifted terminal balances retain their actual allocation. Brokerage keeps separate asset values and basis. Summary account access retains Roth ordering and conversion clocks until qualification, then drops financially irrelevant cohorts; validated HSA credit becomes a running nominal balance consumed once. Baseline and selected-path audits retain complete component/receipt histories. Summary and audit paths use the same financial decisions.
 
-```text
-yearsToRetirement = retirementAge − currentAge
-elapsed           = age − currentAge
-equityPct         = startEquity + (targetEquity − startEquity) × (elapsed / yearsToRetirement)
-```
+Withdrawal sources follow one fixed strategy throughout each path. When benefits/RMD cash covers consumption and the verified annual tax bill, and no conversion or pending capital loss needs planning, summary paths settle directly without constructing investment-withdrawal trials. Detailed ledgers retain the ordinary planning path. Closing settlement reuses the opening full annual return only when actual realized gains, qualified dividends and interest remain unchanged; any new taxable income still triggers the complete annual tax calculation and any needed tax-funding sale. This reuse preserves tax law, account access and cash-flow ordering within the selected automatic or detailed planning mode.
 
-**Post-retirement:** The allocation locks at `glidepathTargetEquity`. Each year, the deferred equity and bond sub-accounts are rebalanced to match the target split.
+The engine's replay API accepts explicit joint annual equity/bond total returns, deposit interest and December-to-December CPI changes. Supplied CPI bypasses generated-process clipping, and supplied returns bypass diffusion/jump generation. Source market years are retained separately from projected tax years: this is historical-market replay under the selected projected tax law, not a reconstruction of historical tax law. A tape must cover every modeled period exactly; incomplete rolling cohorts are reported and never padded. Input tapes are copied and frozen before execution.
 
-**Blended portfolio return:**
+Noncircular moving-block samples draw complete joint source blocks and truncate the final sampled block to the requested horizon. Block length, seed, source indices, eligible source range and edge inclusion bias are explicit. This fixed-length method is not labeled the stationary bootstrap. Care is separately selected as expected-cost or seeded; expected care cost is not a typical observed care path. Existing account-access/allocation and taxable-distribution approximations remain in replay. No bill yield is silently converted to realized cash return: the supported cash tape represents deposit interest on constant principal.
 
-```text
-totalReturn = equityPct × equityFactor + (1 − equityPct) × bondFactor
-```
+Replay and batch results carry tape identity, source version and a semantic FNV fingerprint. Cryptographic raw-source integrity hashes stay in the source register; the fingerprint does not replace them. To regenerate a selected taped path, supply the original tape along with its scenario/root/path identity. Ordinary UI worker responses must identify generated markets and cannot substitute a taped result with the same parameter hash.
 
----
+Inputs are validated at URL, store, worker and engine boundaries. Runs carry request IDs, parameter hashes, scenario/model versions, root seed, path count and provisional status. Cancel/replacement terminates owned workers. Previous results retain their original scenario identity and a stale notice until a fresh run completes. Results validate finite metrics, counts/intervals, timeline identity and ledger reconciliation before acceptance.
 
-## 3. Account Structure & Portfolio Management
+The RNG is Mulberry32 with Box-Muller Gaussian and Knuth Poisson sampling. The current version forks stable path/year/component streams. Care, diffusion, CPI, dependence and jump count/severity draws cannot consume each other's streams. Changed economic laws still change their intended outcomes. A selected path's seed and ID reproduce its detailed financial ledger through the same engine.
 
-### 3.1 Five-Bucket Architecture
-
-The engine tracks five independent account buckets with distinct tax treatment, growth mechanics, and withdrawal rules:
-
-| Bucket                    | Tax Treatment                               | Growth Model                                      | Withdrawal Tax                                  |
-| ------------------------- | ------------------------------------------- | ------------------------------------------------- | ----------------------------------------------- |
-| **Taxable** (Brokerage)   | Annual tax drag on dividends + LTCG on sale | Market returns × (1 − `taxDragBrokerage`)         | Capital gains on realized gains above lot basis |
-| **Deferred** (401k / IRA) | Tax-deferred; RMDs forced at 75+            | Equity + bond sub-accounts at full market returns | 100% taxed as ordinary income                   |
-| **Roth IRA**              | Tax-free growth                             | Full market returns                               | Tax-free (qualified)                            |
-| **HSA**                   | Triple tax-advantaged                       | Full market returns                               | Tax-free if used for qualified medical expenses |
-| **Cash Buffer**           | Low-risk yield                              | Fixed annual yield (`cashBufferTargetYield`)      | No tax — SORR mitigation reserve                |
-
-### 3.2 Deferred Sub-Accounts
-
-The Deferred (401k) bucket is split into two sub-accounts to model the bond-versus-equity allocation:
-
-- **`deferredEquity`** — grows at the equity market factor each year
-- **`deferredBond`** — grows at the bond market factor each year
-
-Each year, the engine rebalances these sub-accounts to match the current target allocation from the glidepath calculator (§2.5).
-
-### 3.3 Taxable Lot Tracking
-
-**Theory.** Tracking the cost basis of individual tax lots enables tax-optimized selling strategies that minimize capital gains realization during the critical early retirement years.
-
-**Data structure.** Each lot stores a triplet: `(shares, costBasisPerShare, yearPurchased)`.
-
-**Selling strategies:**
-
-| Strategy           | Sort Order               | Tax Effect                                                         |
-| ------------------ | ------------------------ | ------------------------------------------------------------------ |
-| **HIFO** (default) | Cost basis descending    | Minimizes realized gains — sells highest-basis lots first          |
-| **FIFO**           | Purchase year ascending  | Sells oldest lots first — regulatory default in many jurisdictions |
-| **LIFO**           | Purchase year descending | Sells newest lots first — defers gains on oldest lots              |
-| **LOFO**           | Cost basis ascending     | Maximizes realized gains — useful for tax-loss harvesting          |
-
-**Selling algorithm** (`portfolio.ts → sellForCash()`):
-
-```text
-sortLots(strategy)
-for each lot in sortedLots:
-    if amountNeeded ≤ 0 → break
-    saleValue    = min(lot.marketValue, amountNeeded)
-    fractionSold = saleValue / lot.marketValue
-    gainOnSale   = max(0, saleValue − lot.costBasis × fractionSold)
-    lot.shares  -= lot.shares × fractionSold
-    cashRaised  += saleValue
-    totalGains  += gainOnSale
-    amountNeeded -= saleValue
-return { cashRaised, realizedGains }
-```
-
-**Step-up in basis.** At death, `applyStepUpInBasis()` resets every lot's cost basis to current market value, eliminating all unrealized capital gains for heirs.
-
----
-
-## 4. Tax Engine & Estate Mechanics
-
-### 4.1 Progressive Tax Engine
-
-**Theory.** Flat effective tax rates fundamentally miscalculate after-tax cash flow. The US tax code is highly progressive, and long-term capital gains _stack on top_ of ordinary income when determining the applicable CG bracket.
-
-The engine computes taxes in four sequential steps:
-
----
-
-#### Step 1 — Standard Deduction
-
-```text
-taxableOrdinary = max(0, grossIncome − STANDARD_DEDUCTION × inflationMult)
-```
-
-Standard deduction (2026, Single): **$16,100**
-
----
-
-#### Step 2 — Progressive Ordinary Income Tax
-
-All bracket thresholds are multiplied by `inflationMult` to model IRS inflation indexing over the simulation horizon.
-
-| Bracket             | Marginal Rate |
-| ------------------- | :-----------: |
-| $0 – $12,400        |      10%      |
-| $12,401 – $50,400   |      12%      |
-| $50,401 – $105,700  |      22%      |
-| $105,701 – $201,775 |      24%      |
-| $201,776 – $256,225 |      32%      |
-| $256,226 – $640,600 |      35%      |
-| $640,601+           |      37%      |
-
----
-
-#### Step 3 — Stacked Capital Gains Tax
-
-Long-term capital gains (LTCG) are _stacked on top of_ taxable ordinary income. CG brackets are filled starting from where ordinary income ended:
-
-| CG Bracket Cap     | Rate |
-| ------------------ | :--: |
-| $0 – $49,450       |  0%  |
-| $49,451 – $545,500 | 15%  |
-| $545,501+          | 20%  |
-
-```text
-gainsRemaining = LTCG
-totalTax = 0
-
-for each bracket in CAPITAL_GAINS_BRACKETS:
-    adjustedCap = bracket.cap × inflationMultiplier
-    roomInBracket = max(0, adjustedCap − ordinaryIncome)
-
-    gainsInBracket = min(gainsRemaining, roomInBracket)
-    totalTax += gainsInBracket × bracket.rate
-
-    gainsRemaining -= gainsInBracket
-    ordinaryIncome += gainsInBracket  // Push boundaries up for next bracket
-```
-
----
-
-#### Step 4 — Net Investment Income Tax (NIIT)
-
-```text
-MAGI        = grossIncome + LTCG
-excessMAGI  = max(0, MAGI − $200,000 × inflationMult)
-NIIT        = min(excessMAGI, LTCG) × 3.8%
-```
-
-### 4.2 Social Security Taxation
-
-Social Security benefits are taxed based on "provisional income" as defined by IRS Publication 915:
-
-```text
-combinedIncome = otherIncome + 0.5 × ssBenefit
-```
-
-| Combined Income Range        | Taxable Portion                           |
-| ---------------------------- | ----------------------------------------- |
-| Below $25,000 × inflMult     | 0%                                        |
-| $25,000 – $34,000 × inflMult | 50% of excess above base                  |
-| Above $34,000 × inflMult     | 50% of Tier 1 + 85% of excess above upper |
-
-The final taxable SS amount is capped at `min(computed, 0.85 × ssBenefit)`.
-
-### 4.3 Required Minimum Distributions
-
-**Theory.** At age 75 (SECURE 2.0 Act), the IRS mandates minimum withdrawals from tax-deferred accounts, creating forced ordinary income that can trigger a compounding "tax torpedo" when combined with Social Security.
-
-```text
-rmdDivisor = uniformLifetimeTable[age]
-rmdAmount  = totalDeferred / rmdDivisor
-```
-
-**IRS Uniform Lifetime Table (excerpt):**
-
-| Age | Divisor |     | Age | Divisor |
-| :-: | :-----: | --- | :-: | :-----: |
-| 75  |  24.6   |     | 85  |  16.0   |
-| 76  |  23.7   |     | 90  |  12.2   |
-| 77  |  22.9   |     | 95  |   8.9   |
-| 80  |  20.2   |     | 100 |   6.4   |
-
-For ages beyond the table (120+), a floor divisor of **2.0** is applied.
-
-**Excess RMD reinvestment.** If `rmdAmount > remainingSpendingNeed`, the surplus is reinvested into the taxable lot tracker as a new lot with full cost basis:
-
-```text
-excess = rmdAmount − need
-lotTracker.addContribution(excess, yearIndex)
-```
-
-### 4.4 Tax-Aware Bracket Filling
-
-An aggressive strategy to mitigate the RMD tax torpedo by proactively draining the deferred account during the low-income "gap years" between retirement and Social Security:
-
-```text
-if taxAwareBracketFill AND age ≥ socialSecurityAge:
-    ssIncome   = ssMonthly × 12
-    bracketRoom = bracketCap × cumulativeInflation − ssIncome
-    fillAmount = max(0, min(bracketRoom, deferredBalance))
-    deferred  -= fillAmount
-    roth      += fillAmount
-    // Ordinary income tax paid on fillAmount at marginal rate
-```
-
-This converts deferred dollars to Roth at today's lower marginal rate, preventing them from being forced out later at a higher effective rate due to RMD + SS stacking.
-
-### 4.5 Roth Conversions
-
-```text
-if rothConversionEnabled AND age < rothConversionEndAge:
-    conversionAmount = min(rothConversionAmount, deferredBalance)
-    deferred -= conversionAmount
-    roth     += conversionAmount
-    // Ordinary income tax paid on conversionAmount
-```
-
-### 4.6 Estate Value & Step-Up in Basis
-
-At the terminal `deathAge`, the engine calculates the after-tax estate value passed to heirs:
-
-```text
-if stepUpEnabled:
-    taxableEstate = taxableBalance                        // gains wiped at death
-else:
-    taxableEstate = taxableBalance − unrealizedGains × capGainsRate
-
-deferredEstate = deferredBalance × (1 − heirTaxRate)      // SECURE Act 10-year rule
-
-rothEstate = rothBalance                                   // Tax-free
-hsaEstate  = hsaBalance                                    // Tax-free
-
-totalEstate = taxableEstate + deferredEstate + rothEstate + hsaEstate
-```
-
----
-
-## 5. Income Sources & Expense Streams
-
-### 5.1 Social Security Income
-
-Social Security reduces the withdrawal need starting at `socialSecurityAge`:
-
-```text
-if age ≥ socialSecurityAge:
-    ssAnnual = socialSecurityMonthly × 12
-    need    -= ssAnnual
-```
-
-The taxable portion of SS is computed via `calculateTaxableSS()` (§4.2) and added to ordinary income for progressive taxation when the advanced tax engine is enabled.
-
-### 5.2 Pension Income
-
-Pension support includes both nominal and inflation-adjusted modes:
-
-```text
-if pensionEnabled AND age ≥ pensionStartAge:
-    pensionAnnual = pensionMonthly × 12
-    if pensionInflationAdjusted:
-        pensionAnnual *= cumulativeInflation
-    need -= pensionAnnual
-```
-
-### 5.3 Real Estate Downsizing
-
-At the specified `realEstateDownsizeAge`, a lump sum is injected directly into the taxable lot tracker as a new lot with full cost basis:
-
-```text
-if realEstateDownsizeEnabled AND age == realEstateDownsizeAge:
-    lotTracker.addContribution(realEstateDownsizeNetProceeds, yearIndex)
-```
-
-### 5.4 Healthcare Costs
-
-Healthcare costs grow at a structural inflation rate separate from (and typically higher than) general CPI:
-
-```text
-healthcareCost = healthcareAnnualBaseCost × cumulativeHealthcareInflation
-cumulativeHealthcareInflation *= (1 + healthcareInflationRate)
-```
-
-The full healthcare cost is added to the spending need each year (before the withdrawal waterfall executes).
-
-### 5.5 Long-Term Care Shocks
-
-**Theory.** LTC represents a catastrophic, low-probability expense that can deplete even large portfolios. It must be modeled actuarially per Monte Carlo path.
-
-**Stochastic mode** (per path):
-
-```text
-roll = random()
-if roll < lifetimeProbability:
-    ltcStartAge = round(normalRandom(meanStartAge, 3))
-    hasLTC = true, costPerYear = baseAnnualCost
-else:
-    hasLTC = false
-```
-
-**Deterministic mode** (expected value):
-
-```text
-hasLTC      = (lifetimeProbability > 0)
-ltcStartAge = meanStartAge
-costPerYear = baseAnnualCost × lifetimeProbability      // Probability-weighted
-```
-
-**Annual cost injection** (`healthcare.ts → getLTCCostForYear()`):
-
-```text
-yearsSinceStart = age − ltcStartAge
-if yearsSinceStart ≥ 0 AND yearsSinceStart < duration:
-    return costPerYear × cumulativeHealthcareInflation
-return 0
-```
-
-### 5.6 HSA as First-Priority Funding Source
-
-Before the standard investment waterfall executes, _all_ healthcare-related costs (base + LTC) are funded from the HSA:
-
-```text
-hsaDrain = min(totalHealthcareCost, hsaBalance)
-hsa     -= hsaDrain
-need     = totalNeed − hsaDrain
-// Only the remainder flows into the investment waterfall
-```
-
-This preserves pre-tax capital by fully utilizing the triple-tax-advantaged HSA before touching any investment account.
-
----
-
-## 6. Withdrawal Mechanics & Spending Strategies
-
-### 6.1 Retirement-Year Simulation Loop
-
-Each post-retirement year in `runPath()` executes the following sequence:
-
-:::mermaid
-flowchart TD
-S1["1. Compute spending need"]
-S1a["Base need + Healthcare + LTC"]
-S1 --> S1a
-
-S1a --> S2["2. Subtract external income"]
-S2a["Social Security + Pension"]
-S2 --> S2a
-
-S2a --> S3["3. Fund healthcare from HSA"]
-S3a["hsaDrain = min(cost, hsaBalance)"]
-S3 --> S3a
-
-S3a --> S4{"4. Age ≥ 75?"}
-S4 -->|Yes| S4a["Execute RMD Excess → reinvest to taxable"]
-S4 -->|No| S5
-S4a --> S5
-
-S5["5. Execute withdrawal waterfall"]
-S5 --> S5a{"Cash buffer triggered?"}
-S5a -->|Yes| S5b["Drain cash buffer first"]
-S5a -->|No| S5c{"Proportional mode?"}
-S5c -->|Yes| S5d["Withdraw pro-rata"]
-S5c -->|No| S5e["Sequential: Taxable → Deferred → Roth"]
-S5b --> S6
-S5d --> S6
-S5e --> S6
-
-S6["6. Tax-aware bracket fill"]
-S6 --> S7["7. Roth conversions"]
-S7 --> S8["8. Apply market growth"]
-S8 --> S9["9. Apply tax drag"]
-S9 --> S10["10. Record path arrays"]
-
-style S1 fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style S2 fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style S3 fill:#6b8e23,stroke:#4a6310,color:#fff
-style S4 fill:#b8860b,stroke:#8b6508,color:#fff
-style S5 fill:#d94a4a,stroke:#8a2c2c,color:#fff
-style S6 fill:#9370db,stroke:#6a4fb5,color:#fff
-style S7 fill:#9370db,stroke:#6a4fb5,color:#fff
-style S8 fill:#6b8e23,stroke:#4a6310,color:#fff
-style S9 fill:#b8860b,stroke:#8b6508,color:#fff
-style S10 fill:#555,stroke:#333,color:#fff
-
-:::
-
-### 6.2 Sequential Waterfall (Default)
-
-The standard waterfall depletes accounts in a fixed priority order:
-
-:::mermaid
-flowchart LR
-NEED["Remaining Spending Need"] --> TAX["Taxable"]
-TAX --> DEF["Deferred (Equity → Bond)"]
-DEF --> ROTH["Roth"]
-ROTH --> HSA["HSA"]
-
-TAX -.- T1["sellForCash(need, HIFO) Tracks realized gains"]
-DEF -.- D1["Split proportionally across equity & bond"]
-ROTH -.- R1["Tax-free withdrawal"]
-HSA -.- H1["Last resort (medical only)"]
-
-style NEED fill:#d94a4a,stroke:#8a2c2c,color:#fff
-style TAX fill:#b8860b,stroke:#8b6508,color:#fff
-style DEF fill:#4a90d9,stroke:#2c5f8a,color:#fff
-style ROTH fill:#6b8e23,stroke:#4a6310,color:#fff
-style HSA fill:#9370db,stroke:#6a4fb5,color:#fff
-
-:::
-
-For each bucket:
-
-1. Compute available balance
-2. Withdraw `min(remainingNeed, balance)`
-3. **Taxable** — uses lot tracker `sellForCash(need, "HIFO")` to track realized gains
-4. **Deferred** — splits withdrawal proportionally across equity and bond sub-accounts
-5. Reduce remaining need and continue to next bucket
-
-### 6.3 Proportional Withdrawals (Alternative)
-
-When `proportionalWithdrawals = true`, the engine replaces the sequential waterfall with balanced depletion:
-
-```text
-totalPortfolio = taxable + deferred + roth
-for each bucket in [taxable, deferred, roth]:
-    bucketWithdrawal = need × (bucket / totalPortfolio)
-```
-
-This smoothly amortizes the tax burden across the full retirement horizon instead of front-loading it on one account.
-
-### 6.4 Cash Buffer: SORR Mitigation
-
-**Theory.** Selling equities after a 30% crash permanently destroys capital. A cash buffer provides uncorrelated liquidity to ride out the storm without forced equity liquidation at depressed prices.
-
-**Trigger condition:**
-
-```text
-equityReturn = equityFactor − 1
-if equityReturn < dropTrigger:              // default: −10%
-    ⟶ CRISIS MODE: fund spending from cash buffer, not equities
-```
-
-**Drain logic:**
-
-```text
-cashDrain    = min(need, cashBuffer)
-cashBuffer  -= cashDrain
-need        -= cashDrain
-// Any remaining need falls through to the standard waterfall
-```
-
-**Replenishment logic** (strong bull years, `equityReturn > 0.05`):
-
-```text
-targetCash = 2 × annualSpend
-deficit    = targetCash − cashBuffer
-replenish  = min(deficit, taxable × 0.10)
-cashBuffer += replenish
-taxable    -= replenish
-```
-
-**Yield.** Each year, `cashBuffer *= (1 + cashBufferTargetYield)` to model money-market / T-bill income.
-
-### 6.5 Spending Policies
-
-All three policies implement the same interface:
-
-```text
-calculateTargetSpend(portfolio, prevSpend, inflation, rate, initPortfolio) → annualSpend
-```
-
----
-
-#### 6.5.1 Fixed Real
-
-The simplest policy — adjust previous spending by current inflation only:
-
-```text
-spend = previousSpend × (1 + inflation)
-```
-
-Completely ignores portfolio performance.
-
----
-
-#### 6.5.2 Guyton-Klinger Guardrails
-
-Adds two guardrail tests each year:
-
-```text
-currentWR = previousSpend / currentPortfolio
-
-if currentWR > initialWR × 1.2:              // capital preservation threshold
-    // Portfolio shrunk too far → CUT spending
-    spend = previousSpend × (1 − adjustmentRate) × (1 + inflation)
-
-elif currentWR < initialWR × 0.8:             // prosperity threshold
-    // Portfolio boomed → RAISE spending
-    spend = previousSpend × (1 + adjustmentRate) × (1 + inflation)
-
-else:
-    // Within safe corridor → inflation-adjust only
-    spend = previousSpend × (1 + inflation)
-```
-
-> **Zero-portfolio guard:** If `currentPortfolio ≤ 0`, returns `0` immediately to prevent division by zero.
-
----
-
-#### 6.5.3 Vanguard Dynamic
-
-Withdraws a fixed percentage of the _current_ portfolio, but constrains the year-over-year change to prevent lifestyle whiplash:
-
-```text
-unconstrained    = currentPortfolio × withdrawalRate
-inflationAdjusted = previousSpend × (1 + inflation)
-ceiling          = inflationAdjusted × (1 + ceilingPct)       // e.g. +5%
-floor            = inflationAdjusted × (1 + floorPct)         // e.g. −2.5%
-
-spend = clamp(unconstrained, floor, ceiling)
-```
-
-Spending can never surge more than `ceilingPct` or crash more than `|floorPct|` relative to the inflation-adjusted prior year, regardless of portfolio performance.
-
----
-
-## 7. Actuarial & Analytical Models
-
-### 7.1 Mortality-Weighted Success Rate
-
-**Gompertz-Makeham survival model:**
-
-$$S(x) = \exp\left[-\frac{b}{\ln c}(c^x - 1)\right] \cdot e^{-ax}$$
-
-| Constant |  Value  | Meaning                                  |
-| :------: | :-----: | ---------------------------------------- |
-|   $a$    | 0.0001  | Background (age-independent) hazard rate |
-|   $b$    | 0.00003 | Gompertz scale parameter                 |
-|   $c$    | 1.0825  | Exponential aging factor                 |
-
-```text
-// Gompertz-Makeham Survival Probability
-if targetAge ≤ currentAge:
-    return 100%
-
-exponent = −(b / ln(c)) × (c^targetAge − c^currentAge) − a × (targetAge − currentAge)
-survivalProbability = exp(exponent)
-```
-
-**Application.** Failed paths are weighted by the probability the individual was still alive at the bankruptcy age:
-
-```text
-for each failed path:
-    weight = getSurvivalProbability(currentAge, bankruptcyAge)
-    mortalityWeightedFailures += weight
-```
-
-A path failing at age 94 is _heavily_ discounted compared to a path failing at age 71, producing a truer assessment of actuarial risk.
-
-### 7.2 Accumulation Phase Model
-
-During the pre-retirement phase (`age < retirementAge`), each year:
-
-1. **Salary growth:** `salary *= (1 + salaryGrowth)`
-2. **Contribution calculation:**
-
-   ```text
-   total401k      = contribution401k + salary × companyMatchRate + salary × companyDiscretionaryRate
-   totalRoth      = contributionRoth
-   totalBrokerage = contributionBrokerage
-   totalHSA       = contributionHSA
-   ```
-
-3. **Market growth** applied to all existing balances
-4. **New contributions** added to each bucket (taxable contributions create new lots in the tracker)
-5. **Glidepath rebalancing** between deferred equity and bond sub-accounts
-6. **Roth conversions** if enabled and `age < rothConversionEndAge`
-
-### 7.3 Interactive Path Scrubber
-
-Located on the Net Worth chart. This isolates 99 specific longitudinal paths — one per percentile of terminal wealth — allowing users to interactively scrub through exactly which sequence of returns produced each outcome.
-
-For each selected path, the engine reports:
-
-| Metric            | Description                                           |
-| ----------------- | ----------------------------------------------------- |
-| Number of crashes | Years with >15% portfolio decline                     |
-| Maximum drawdown  | Peak-to-trough decline over the full path             |
-| Average inflation | Mean annual inflation experienced                     |
-| Depletion age     | First year where portfolio ≤ 0, or _null_ if survived |
-
-### 7.4 SWR Sensitivity Heatmap
-
-Exhaustively runs a matrix of simulations across two varying dimensions:
-
-| Axis    | Parameter               | Typical Range |
-| ------- | ----------------------- | ------------- |
-| Rows    | Initial withdrawal rate | 2.0% – 6.0%   |
-| Columns | Bond allocation         | 0% – 80%      |
-
-Each cell renders the mortality-weighted success rate, color-scaled:
-
-| Success Rate | Color              |
-| :----------: | ------------------ |
-|    < 70%     | Red (danger zone)  |
-|  70% – 80%   | Amber (caution)    |
-|  80% – 90%   | White (acceptable) |
-|    > 90%     | Green (safe)       |
-
-This produces a 2D topographical map of the efficient frontier for withdrawal planning.
-
----
-
-## 8. Test Infrastructure & Coverage
-
-### 8.1 Framework & Execution
-
-All tests use **Vitest** as the test runner:
-
-```bash
-npx vitest run src/engine/__tests__/         # Run all 145 engine tests
-npx vitest run --reporter=verbose            # Per-test timing output
-```
-
-### 8.2 Test Suite Inventory
-
-| File                          |   Tests |    Type     | Coverage                                                                                     |
-| ----------------------------- | ------: | :---------: | -------------------------------------------------------------------------------------------- |
-| `math.test.ts`                |      20 |    Unit     | Gaussian/Poisson RNG, market factor, geometric rate, jump-diffusion edge cases               |
-| `taxEngine.test.ts`           |      17 |    Unit     | Progressive brackets, CG stacking, NIIT boundary, SS taxation tiers, inflation scaling       |
-| `portfolio.test.ts`           |      16 |    Unit     | All 4 selling strategies, step-up, full liquidation, crash recovery, multi-lot partial sells |
-| `spending.test.ts`            |      15 |    Unit     | All 3 policies: normal + edge cases (zero portfolio, negative inflation, exact boundaries)   |
-| `healthcare.test.ts`          |       8 |    Unit     | LTC trigger, duration boundaries (0 / 1 / 3 years), extreme inflation, start-age edge cases  |
-| `dependence.test.ts`          |       4 |    Unit     | Clayton Copula uniform generation, correlated shocks, tail dependence verification           |
-| `mortality.test.ts`           |       4 |    Unit     | Survival probability monotonicity, extreme ages, boundary conditions                         |
-| `rmd.test.ts`                 |       4 |    Unit     | IRS table lookup, age 120+ floor, known-value verification                                   |
-| `simulation.test.ts`          |      13 | Integration | Full path: accumulation, retirement, spending policies, Roth conversions, glidepath          |
-| `simulation-features.test.ts` |      30 | Integration | All 14 features tested in isolation (see §8.3)                                               |
-| `monteCarlo.test.ts`          |      13 | Integration | Success rates, percentile convergence, 20k-path stability, geometric integrity               |
-| `transition.test.ts`          |       1 | Integration | Sequential waterfall depletion ordering                                                      |
-| **Total**                     | **145** |             |                                                                                              |
-
-### 8.3 Feature-Isolation Test Strategy
-
-The `simulation-features.test.ts` file uses a **clean baseline** approach to test each simulation feature in complete isolation:
-
-1. Construct a zero-noise, zero-tax, zero-feature `BASELINE` params object
-2. For each feature test, copy `BASELINE` and toggle exactly **one** feature ON
-3. Run deterministic paths and compare with / without the feature
-4. Assert the expected directional effect (e.g. "pension reduces withdrawals", "RMD forces deferred depletion")
-
-**Features covered:**
-
-|  #  | Feature                                                | Tests |
-| :-: | ------------------------------------------------------ | :---: |
-|  1  | Cash Buffer SORR Mitigation                            |   3   |
-|  2  | Pension Income (fixed + inflation-adjusted)            |   3   |
-|  3  | Social Security Income                                 |   2   |
-|  4  | RMD Mechanics (trigger + excess reinvestment)          |   3   |
-|  5  | HSA Waterfall Priority                                 |   1   |
-|  6  | Real Estate Downsize                                   |   2   |
-|  7  | Step-Up in Basis / Estate Value                        |   2   |
-|  8  | Stochastic Inflation (OU floor + deterministic bypass) |   2   |
-|  9  | Jump Diffusion (median impact)                         |   1   |
-| 10  | Copula Tail Dependence (equity-bond synchronization)   |   1   |
-| 11  | Glidepath Rebalancing (target + maintenance)           |   2   |
-| 12  | Tax-Aware Bracket Filling                              |   2   |
-| 13  | Advanced vs. Simple Tax                                |   2   |
-| 14  | Vanguard Dynamic Spending (ceiling + floor)            |   2   |
-| 15  | Deterministic Baseline Reproducibility                 |   2   |
+Local tooling is pinned in .node-version, .npm-version and the lockfile. Unit tests, deterministic rule examples, strict browser interaction tests, resource measurements and empirical/model assessment are separate evidence layers. Passing unit or browser tests does not establish finance-rule completeness or market calibration. No live deployment, hosted CI, native mobile/low-memory capacity or complete independent release qualification is implied by this document.
