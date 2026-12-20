@@ -1,4 +1,6 @@
-import React, { useMemo, useState, useEffect } from "react";
+import { prepareWealthPlot } from "./wealthPlot";
+import { useWealthAxis } from "./useWealthAxis";
+import React, { useMemo, useState } from "react";
 import {
   ComposedChart,
   AreaChart,
@@ -64,130 +66,14 @@ const ResultsChart: React.FC<ResultsChartProps> = ({
   const [scrubPercentile, setScrubPercentile] = useState(50);
   const [isBandsVisible, setIsBandsVisible] = useState(true);
   const [requestedLogScale, setIsLogScale] = useState(true);
-  const plottedWealth = data.flatMap(row => isBandsVisible
-    ? [row.p10, row.median, row.p90, row.deterministic]
-    : [row.median, row.deterministic]);
-  if (isScrubbing && percentilePaths?.[scrubPercentile]) plottedWealth.push(...percentilePaths[scrubPercentile]);
-  // Keep large retirement portfolios on a useful scale. Small portfolios use
-  // a lower decade so an opening balance below $100k does not disappear.
-  const positiveWealth = plottedWealth.filter(value => Number.isFinite(value) && value >= 1);
-  const logAllowed = positiveWealth.length > 0;
-  const isLogScale = requestedLogScale && logAllowed;
-  const visibleMaximum = logAllowed ? Math.max(...positiveWealth) : 1;
-  const standardLogFloor = visibleMaximum >= 100_000 ? 100_000 : Math.max(1,10**(Math.floor(Math.log10(visibleMaximum))-1));
-  const firstPositiveYear = data.find(row => row.median >= 1 || row.deterministic >= 1);
-  const openingMinimum = Math.min(...[firstPositiveYear?.median,firstPositiveYear?.deterministic]
-    .filter((value):value is number=>value !== undefined && value >= 1));
-  const openingLogFloor = Number.isFinite(openingMinimum) ? 10**Math.floor(Math.log10(openingMinimum)) : standardLogFloor;
-  const logMinimum = Math.max(1,Math.min(standardLogFloor,openingLogFloor));
-  const hasBelowLogFloor = plottedWealth.some(value => value < logMinimum);
-
-  const firstAge = data[0]?.age ?? 0;
-  const lastAge = data[data.length - 1]?.age ?? firstAge;
-  const ageStep = lastAge-firstAge <= 8 ? 1 : lastAge-firstAge <= 20 ? (narrowPlot?5:2) : narrowPlot?10:5;
-  const ageTicks = useMemo(() => data.filter((row, index) =>
-    index === 0 || index === data.length - 1 || row.age % ageStep === 0,
-  ).map(row => row.age), [data,ageStep]);
-  const retirementLabel = {
-    value: `Retire · ${retirementAge}`,fill:CHART_PALETTE.retirement,fontSize:12,
-    position:retirementAge >= firstAge+(lastAge-firstAge)*.8 ? "insideTopRight" as const : "insideTopLeft" as const,
-  };
-
-  // Sanitize Data
-  const sanitizedData = useMemo(() => {
-    return data.map((d, i) => {
-      const newItem = {
-        ...d,
-      } as YearResult & {
-        scrubPath?: number;
-        plottedMedian?: number | null;
-        plottedBaseline?: number | null;
-        plottedScrubPath?: number | null;
-        rangeOuter?: [number, number];
-      };
-
-      if (isScrubbing && percentilePaths && percentilePaths[scrubPercentile]) {
-        const scrubVal = percentilePaths[scrubPercentile][i] ?? 0;
-        newItem.scrubPath = scrubVal;
-      }
-
-      // Preserve raw wealth for tooltips. A log axis has no zero coordinate:
-      // clip bands at the displayed lower boundary and break lines below it.
-      const plotValue = (value: number) => isLogScale && value < logMinimum ? null : value;
-      const plotRange = (lower: number, upper: number): [number, number] | undefined =>
-        isLogScale ? (upper >= logMinimum ? [Math.max(lower, logMinimum), upper] : undefined) : [lower, upper];
-      newItem.plottedMedian = plotValue(d.median);
-      newItem.plottedBaseline = plotValue(d.deterministic);
-      if (newItem.scrubPath !== undefined) newItem.plottedScrubPath = plotValue(newItem.scrubPath);
-      newItem.rangeOuter = plotRange(d.p10, d.p90);
-
-      return newItem;
-    });
-  }, [data, isScrubbing, scrubPercentile, percentilePaths, isLogScale, logMinimum]);
-
-  const [yAxisMax, setYAxisMax] = useState<number | "auto">("auto");
-  const previousViewModeRef = React.useRef(viewMode);
-  const previousScaleRef = React.useRef(isLogScale);
-  const previousBandsRef = React.useRef(isBandsVisible);
-
-  // Cushion the axis ceiling to prevent jitter during plan edits.
-  useEffect(() => {
-    if (sanitizedData.length === 0) return;
-
-    let forceSnap = false;
-    // Reset snap instantly if user completely changes view paradigm
-    if (
-      previousViewModeRef.current !== viewMode ||
-      previousScaleRef.current !== isLogScale ||
-      previousBandsRef.current !== isBandsVisible
-    ) {
-      forceSnap = true;
-      previousViewModeRef.current = viewMode;
-      previousScaleRef.current = isLogScale;
-      previousBandsRef.current = isBandsVisible;
-    }
-
-    let currentMax = 0;
-    for (let i = 0; i < sanitizedData.length; i++) {
-      const d = sanitizedData[i];
-      if (viewMode === "netWorth") {
-        if (isBandsVisible && d.rangeOuter && d.rangeOuter[1] > currentMax)
-          currentMax = d.rangeOuter[1];
-        else if (!isBandsVisible && d.median > currentMax)
-          currentMax = d.median;
-
-        if (d.deterministic > currentMax) currentMax = d.deterministic;
-        if (d.scrubPath && d.scrubPath > currentMax) currentMax = d.scrubPath;
-      } else {
-        const total =
-          d.detTaxable + d.detDeferred + d.detRoth + d.detHsa + d.detCash;
-        if (total > currentMax) currentMax = total;
-      }
-    }
-
-    if (currentMax < 10) {
-      setYAxisMax("auto");
-      return;
-    }
-
-    const paddedMax = currentMax * 1.1; // 10% breathing room over the highest peak
-
-    setYAxisMax((prev) => {
-      if (forceSnap || prev === "auto") return paddedMax;
-
-      // Only force an axis rescale if the new point breaches the ceiling,
-      // or massively drops underneath it (to prevent scaling locking way too high if parameters shrink hugely)
-      if (paddedMax > prev || paddedMax < prev * 0.6) {
-        return paddedMax;
-      }
-      return prev;
-    });
-  }, [sanitizedData, viewMode, isLogScale, isBandsVisible]);
-
-  // Label decades, rather than crowding the log axis with intermediate ticks.
-  const logMaximum = Math.max(logMinimum * 10, typeof yAxisMax === "number" ? yAxisMax : visibleMaximum * 1.1);
-  const logTicks: number[] = [];
-  for (let tick = logMinimum; tick <= logMaximum; tick *= 10) logTicks.push(tick);
+  const plot = useMemo(() => prepareWealthPlot({
+    data, retirementAge, percentilePaths, isScrubbing, scrubPercentile,
+    isBandsVisible, requestedLogScale, narrowPlot,
+  }), [data, retirementAge, percentilePaths, isScrubbing, scrubPercentile,
+    isBandsVisible, requestedLogScale, narrowPlot]);
+  const { sanitizedData, logAllowed, isLogScale, logMinimum,
+    hasBelowLogFloor, ageTicks, retirementLabel } = plot;
+  const { logTicks, logMaximum } = useWealthAxis(plot, viewMode, isBandsVisible);
 
   return (
     <div

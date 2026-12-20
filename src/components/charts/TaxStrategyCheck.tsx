@@ -1,44 +1,22 @@
-import {useCallback,useEffect,useRef,useState} from "react";
-import SimulationWorker from "../../engine/simulation.worker?worker";
 import {useSimulationStore} from "../../store/useSimulationStore";
-import {createWorkerJobController,type JobWorker} from "../../store/workerJobController";
-import type {TaxStrategyRequest,WorkerResponse} from "../../engine/workerProtocol";
-import {TAX_STRATEGY_PATHS,TAX_STRATEGY_CASES,taxStrategyPatch,assertValidTaxStrategy,assertTaxStrategyComparison,type TaxStrategyComparison,type TaxStrategyId} from "../../engine/taxStrategyContract";
+import {TAX_STRATEGY_PATHS,TAX_STRATEGY_CASES,taxStrategyPatch,assertValidTaxStrategy,assertTaxStrategyComparison,type TaxStrategyId} from "../../engine/taxStrategyContract";
 import {parameterHash} from "../../plan/scenario";
-import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 import {formatCurrency} from "../../utils/format";
+import { useComparison } from "../../store/useComparison";
 
-const SEED=20261015;
-type Controller=ReturnType<typeof createWorkerJobController<TaxStrategyRequest,WorkerResponse>>;
-interface Job {hash:string;running:boolean;result:TaxStrategyComparison|null;error:string|null}
+const SEED = 20261015;
 
 export default function TaxStrategyCheck() {
   const params=useSimulationStore(state=>state.params);
-  const mainBusy=useSimulationStore(state=>state.status==="queued"||state.status==="running");
-  const hash=parameterHash(params,TAX_STRATEGY_PATHS);
-  const [job,setJob]=useState<Job|null>(null);
-  const controllerRef=useRef<Controller|null>(null);
-  const stop=useCallback(()=>{controllerRef.current?.dispose();controllerRef.current=null;},[]);
-  useEffect(()=>{setJob(null);return stop;},[hash,stop]);
-  useEffect(()=>{if(mainBusy){stop();setJob(null);}},[mainBusy,stop]);
-  const visible=!mainBusy&&job?.hash===hash?job:null;
-  const run=useCallback(()=>{
-    if(mainBusy)return;
-    stop();
-    const controller=createWorkerJobController<TaxStrategyRequest,WorkerResponse>({
-      createWorker:()=>new SimulationWorker() as unknown as JobWorker<TaxStrategyRequest,WorkerResponse>,
-      validate:request=>{try{assertValidTaxStrategy(request.params,request.numSimulations,request.seed);return null;}catch(e){return e instanceof Error?e.message:"Invalid tax check";}},
-      queued:()=>setJob({hash,running:true,result:null,error:null}),running:()=>{},
-      validateResponse:response=>{
-        if(response.type!=="tax_strategy")throw new Error("Invalid tax check response");
-        assertTaxStrategyComparison(params,TAX_STRATEGY_PATHS,SEED,response.comparison);
-      },
-      complete:(_id,response)=>{if(response.type==="tax_strategy")setJob({hash,running:false,result:response.comparison,error:null});},
-      fail:(_id,error)=>setJob({hash,running:false,result:null,error}),cancelled:()=>setJob(null),timeoutMs:90000,
-    });
-    controllerRef.current=controller;
-    controller.queue({type:"tax_strategy",parameterHash:hash,params,numSimulations:TAX_STRATEGY_PATHS,seed:SEED,buildIdentity:BUILD_IDENTITY},true);
-  },[hash,params,mainBusy,stop]);
+  const { mainBusy, visible, run, cancel } = useComparison(
+    { type: "tax_strategy", params, numSimulations: TAX_STRATEGY_PATHS, seed: SEED },
+    () => assertValidTaxStrategy(params, TAX_STRATEGY_PATHS, SEED),
+    response => {
+      if (response.type !== "tax_strategy") throw new Error("Invalid tax check response");
+      assertTaxStrategyComparison(params, TAX_STRATEGY_PATHS, SEED, response.comparison);
+      return response.comparison;
+    },
+  );
   const apply=(id:TaxStrategyId)=>{
     const state=useSimulationStore.getState();
     if(!visible?.result||state.status!=="ready"||parameterHash(state.params,TAX_STRATEGY_PATHS)!==visible.result.sourceHash)return;
@@ -55,7 +33,7 @@ export default function TaxStrategyCheck() {
         className="rounded bg-indigo-600 px-4 py-2 text-sm text-on-forest disabled:opacity-40 disabled:cursor-not-allowed">
         {visible?.running?"Checking tax strategies…":"Compare tax strategies"}
       </button>
-      {visible?.running&&<button type="button" onClick={()=>controllerRef.current?.cancel()} className="text-sm text-indigo-300 underline">Cancel tax check</button>}
+      {visible?.running&&<button type="button" onClick={cancel} className="text-sm text-indigo-300 underline">Cancel tax check</button>}
       {visible?.result&&<button type="button" onClick={()=>{
         const url=URL.createObjectURL(new Blob([JSON.stringify(visible.result,null,2)],{type:"application/json"}));
         const link=document.createElement("a");link.href=url;link.download="quantumfire-tax-check.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),0);

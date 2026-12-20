@@ -1,77 +1,41 @@
-import React, { useState, useRef, useCallback, useEffect } from "react";
+import { useComparison } from "../../store/useComparison";
+import { validateRun } from "../../plan/scenario";
+import React, { useState } from "react";
 import { useSimulationStore } from "../../store/useSimulationStore";
 import { Play,Maximize2,Minimize2 } from "lucide-react";
 import {useChartFullscreen} from "./useChartFullscreen";
-import SimulationWorker from "../../engine/simulation.worker?worker";
-import { parameterHash, validateRun } from "../../plan/scenario";
-import { createWorkerJobController, type JobWorker } from "../../store/workerJobController";
-import type { HeatmapBatchRequest, HeatmapCell, HeatmapMetadata, WorkerResponse } from "../../engine/workerProtocol";
 import {HEATMAP_BONDS,heatmapSpendingValues,assertHeatmapResult} from "../../engine/heatmap";
-import {BUILD_IDENTITY} from "../../plan/buildIdentity";
 import {supportsSurvivalReference} from "../../engine/mortality";
 import {formatCurrency} from "../../utils/format";
 
 const bondAllocations = HEATMAP_BONDS;
-type HeatmapController = ReturnType<typeof createWorkerJobController<HeatmapBatchRequest, WorkerResponse>>;
 
 const SensitivityHeatmap: React.FC = () => {
   const {frameRef,isMaximized,toggleFullscreen}=useChartFullscreen();
   const params = useSimulationStore(state => state.params);
-  const mainBusy = useSimulationStore(state => state.status==="queued"||state.status==="running");
   const withdrawalRates=heatmapSpendingValues(params);
   const cells=withdrawalRates.flatMap(y=>bondAllocations.map(x=>({x,y})));
   const axis=params.withdrawalStrategy==="amount" ? "Annual living budget" : params.withdrawalStrategy==="percentage" ? "Portfolio withdrawal" : "Salary replacement";
   const spendingLabel=(value:number)=>params.withdrawalStrategy==="amount"?`${formatCurrency(value)} / yr`:`${(value*100).toFixed(params.withdrawalStrategy==="percentage"?1:0)}% ${params.withdrawalStrategy==="percentage"?"WR":"salary"}`;
   const policyLabel=params.spendingPolicy==="guytonKlinger" ? "Simple Spending Guardrails" : params.spendingPolicy==="vanguardDynamic" ? "Vanguard dynamic" : "fixed real";
   const [pathsPerCell, setPathsPerCell] = useState(500);
-  const hash = parameterHash(params, pathsPerCell);
-  const [job, setJob] = useState<{ hash: string; data: HeatmapCell[]; metadata:HeatmapMetadata|null; running: boolean; error: string | null } | null>(null);
-  const controllerRef = useRef<HeatmapController | null>(null);
-  const stop = useCallback(() => {
-    controllerRef.current?.dispose();
-    controllerRef.current = null;
-  }, []);
-  useEffect(() => {
-    // Discard completed data too: returning to a previous hash must not revive it.
-    setJob(null);
-    return stop;
-  }, [hash, stop]);
-  useEffect(()=>{if(mainBusy){stop();setJob(null);}},[mainBusy,stop]);
-  const data = job?.hash === hash ? job.data : [];
-  const isCalculating = job?.hash === hash && job.running;
-  const error = job?.hash === hash ? job.error : null;
-  const metadata=job?.hash===hash ? job.metadata : null;
-  const mortalityAvailable=supportsSurvivalReference(params.currentAge,params.deathAge);
-
-  const handleRun = useCallback(() => {
-    if(mainBusy)return;
-    stop();
-    const controller = createWorkerJobController<HeatmapBatchRequest, WorkerResponse>({
-      createWorker: () => new SimulationWorker() as unknown as JobWorker<HeatmapBatchRequest, WorkerResponse>,
-      validate: request => {
-        const issues = validateRun(request.params, request.numSimulations);
-        return issues.length ? issues.map(issue => issue.message).join("; ") : null;
-      },
-      queued: () => setJob({ hash, data: [], metadata:null, running: true, error: null }),
-      running: () => {},
-      validateResponse: response => {
-        if(response.type!=="heatmap")throw new Error("Invalid heatmap response");
-        assertHeatmapResult(params,cells,pathsPerCell,20261012,response);
-      },
-      complete: (_, response) => {
-        if (response.type === "heatmap") setJob({ hash, data: response.data, metadata:response.metadata, running: false, error: null });
-      },
-      fail: (_, message) => setJob({ hash, data: [], metadata:null, running: false, error: message }),
-      cancelled: () => setJob({ hash, data: [], metadata:null, running: false, error: null }),
-      timeoutMs: 180_000,
-    });
-    controllerRef.current = controller;
-    controller.queue({
-      type: "heatmap_batch", buildIdentity:BUILD_IDENTITY, parameterHash: hash, params,
-      cells,
-      numSimulations: pathsPerCell, seed: 20261012,
-    }, true);
-  }, [params, hash, pathsPerCell, stop, cells, mainBusy]);
+  const mortalityAvailable = supportsSurvivalReference(params.currentAge, params.deathAge);
+  const { run: handleRun, cancel, mainBusy, visible } = useComparison(
+    { type: "heatmap_batch", params, cells, numSimulations: pathsPerCell, seed: 20261012 },
+    () => {
+      const issues = validateRun(params, pathsPerCell);
+      if (issues.length) throw new Error(issues.map(issue => issue.message).join("; "));
+    },
+    response => {
+      if (response.type !== "heatmap") throw new Error("Invalid heatmap response");
+      assertHeatmapResult(params, cells, pathsPerCell, 20261012, response);
+      return response;
+    },
+  );
+  const data = visible?.result?.data ?? [];
+  const metadata = visible?.result?.metadata;
+  const isCalculating = visible?.running;
+  const error = visible?.error;
   return <section ref={frameRef} className={`sensitivity-panel ${isMaximized?"fixed inset-0 z-50":""}`} role={isMaximized?"dialog":undefined} aria-modal={isMaximized||undefined} aria-labelledby="sensitivity-title" data-testid="heatmap-metadata"
     data-metric="mortalityWeightedSuccess" data-build-spec={metadata?.build.buildSpecId??undefined}
     data-calibration-version={metadata?.calibrationVersion} data-execution-artifact={metadata?.executionArtifact??undefined}>
@@ -82,7 +46,7 @@ const SensitivityHeatmap: React.FC = () => {
       <button onClick={handleRun} disabled={isCalculating||mainBusy||!mortalityAvailable} className="primary-button">{isCalculating?"Calculating...":<><Play size={14} aria-hidden="true"/>Generate Map</>}</button>
       <button type="button" data-chart-fullscreen onClick={toggleFullscreen} className="chart-expand text-slate-400 hover:text-ink hover:bg-slate-800 p-2 rounded-lg"
         aria-label={isMaximized?"Minimize chart":"Maximize chart"}>{isMaximized?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>
-      {isCalculating?<button onClick={()=>controllerRef.current?.cancel()} className="text-button">Cancel map</button>:null}
+      {isCalculating?<button onClick={cancel} className="text-button">Cancel map</button>:null}
     </div></div>
     {!mortalityAvailable?<p role="status">Lifespan weighting requires a starting age below 120 and a horizon through age 120.</p>:null}
     {error?<p role="alert" className="field-error">{error}</p>:null}

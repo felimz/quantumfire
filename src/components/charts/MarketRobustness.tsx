@@ -1,45 +1,22 @@
-import {useCallback,useEffect,useRef,useState} from "react";
-import SimulationWorker from "../../engine/simulation.worker?worker";
 import {useSimulationStore} from "../../store/useSimulationStore";
-import {createWorkerJobController,type JobWorker} from "../../store/workerJobController";
-import type {MarketRobustnessRequest,WorkerResponse} from "../../engine/workerProtocol";
-import {MARKET_ROBUSTNESS_PATHS,MARKET_ROBUSTNESS_CASES,assertValidMarketRobustness,assertMarketRobustnessComparison,type MarketRobustnessComparison} from "../../engine/marketRobustnessContract";
-import {parameterHash} from "../../plan/scenario";
-import {BUILD_IDENTITY} from "../../plan/buildIdentity";
+import {MARKET_ROBUSTNESS_PATHS,MARKET_ROBUSTNESS_CASES,assertValidMarketRobustness,assertMarketRobustnessComparison} from "../../engine/marketRobustnessContract";
 import {PLANNING_MARKET_MODEL} from "../../engine/planningModel";
 import {formatCurrency} from "../../utils/format";
+import { useComparison } from "../../store/useComparison";
 
-const SEED=20261015;
-type Controller=ReturnType<typeof createWorkerJobController<MarketRobustnessRequest,WorkerResponse>>;
-interface Job {hash:string;running:boolean;result:MarketRobustnessComparison|null;error:string|null}
+const SEED = 20261015;
 
 export default function MarketRobustness() {
   const params=useSimulationStore(state=>state.params);
-  const mainBusy=useSimulationStore(state=>state.status==="queued"||state.status==="running");
-  const hash=parameterHash(params,MARKET_ROBUSTNESS_PATHS);
-  const [job,setJob]=useState<Job|null>(null);
-  const controllerRef=useRef<Controller|null>(null);
-  const stop=useCallback(()=>{controllerRef.current?.dispose();controllerRef.current=null;},[]);
-  useEffect(()=>{setJob(null);return stop;},[hash,stop]);
-  useEffect(()=>{if(mainBusy){stop();setJob(null);}},[mainBusy,stop]);
-  const visible=!mainBusy&&job?.hash===hash?job:null;
-  const run=useCallback(()=>{
-    if(mainBusy)return;
-    stop();
-    const controller=createWorkerJobController<MarketRobustnessRequest,WorkerResponse>({
-      createWorker:()=>new SimulationWorker() as unknown as JobWorker<MarketRobustnessRequest,WorkerResponse>,
-      validate:request=>{try{assertValidMarketRobustness(request.params,request.numSimulations,request.seed);return null;}catch(e){return e instanceof Error?e.message:"Invalid market check";}},
-      queued:()=>setJob({hash,running:true,result:null,error:null}),running:()=>{},
-      validateResponse:response=>{
-        if(response.type!=="market_robustness")throw new Error("Invalid market check response");
-        assertMarketRobustnessComparison(params,MARKET_ROBUSTNESS_PATHS,SEED,response.comparison);
-      },
-      complete:(_id,response)=>{if(response.type==="market_robustness")setJob({hash,running:false,result:response.comparison,error:null});},
-      fail:(_id,error)=>setJob({hash,running:false,result:null,error}),cancelled:()=>setJob(null),timeoutMs:90000,
-    });
-    controllerRef.current=controller;
-    controller.queue({type:"market_robustness",parameterHash:hash,params,numSimulations:MARKET_ROBUSTNESS_PATHS,seed:SEED,buildIdentity:BUILD_IDENTITY},true);
-  },[hash,params,mainBusy,stop]);
+  const { mainBusy, visible, run, cancel } = useComparison(
+    { type: "market_robustness", params, numSimulations: MARKET_ROBUSTNESS_PATHS, seed: SEED },
+    () => assertValidMarketRobustness(params, MARKET_ROBUSTNESS_PATHS, SEED),
+    response => {
+      if (response.type !== "market_robustness") throw new Error("Invalid market check response");
+      assertMarketRobustnessComparison(params, MARKET_ROBUSTNESS_PATHS, SEED, response.comparison);
+      return response.comparison;
+    },
+  );
   return <section className="analysis-panel space-y-3" aria-label="Market robustness">
     <div>
       <h3 className="text-ink font-semibold">Market robustness</h3>
@@ -51,7 +28,7 @@ export default function MarketRobustness() {
         className="rounded bg-indigo-600 px-4 py-2 text-sm text-on-forest disabled:opacity-40 disabled:cursor-not-allowed">
         {visible?.running?"Checking markets…":"Run market check"}
       </button>
-      {visible?.running&&<button type="button" onClick={()=>controllerRef.current?.cancel()} className="text-sm text-indigo-300 underline">Cancel market check</button>}
+      {visible?.running&&<button type="button" onClick={cancel} className="text-sm text-indigo-300 underline">Cancel market check</button>}
       {visible?.result&&<button type="button" onClick={()=>{
         const url=URL.createObjectURL(new Blob([JSON.stringify(visible.result,null,2)],{type:"application/json"}));
         const link=document.createElement("a");link.href=url;link.download="quantumfire-market-check.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),0);

@@ -24,7 +24,7 @@ The Market panel accepts arithmetic annual means or compound-growth inputs, with
 - **Annual Tax Decisions** — Paired checks of conversion/bracket-filling and withdrawal policies show spending, shortfalls, taxes and legacy together; inactive conversion choices are skipped and no policy is selected automatically
 - **Fund Expenses** — Explicit annual fund costs reduce invested stock/bond growth once; use zero for already-net return assumptions. Costs appear in the annual ledger export
 - **Taxable Investment Income** — Declared qualified stock-dividend and ordinary bond-income yields enter annual tax and reinvestment basis without adding extra total return. Zero yields explicitly omit ongoing distributions
-- **Retirement Income** — A simple annual table shows investment cash, Social Security/pension, taxes, spendable income and savings left in today’s dollars. Lifetime totals separate investment withdrawals before tax from spendable income after tax. Detailed accounting stays in the optional ledger export
+- **Retirement Income** — A simple annual table shows investment cash, Social Security/pension, taxes, spendable income and savings left in today’s dollars. Retirement-only totals separate investment withdrawals before tax from spendable income after tax. Detailed accounting stays in the optional ledger export
 - **Coherent Results** — SSA period-table weighted illustration with separately labeled fixed-horizon success, gross wealth and estimated estate, actual selected paths and reconciled accounting; no personal cohort/household survival claim
 - **Spending and Savings** — Annual after-tax living budget in today's dollars, portfolio or salary percentage targets, fixed-real or simplified dynamic spending, optional essential floor, explicit purchasing-power cuts and shortfalls, regular eligible contribution caps, externally funded saving and net housing proceeds
 - **Personal Healthcare Budget** — Editable additional annual healthcare cost and cost growth; set zero when healthcare is included in living spending. Applicable premiums or surcharges remain personal budget inputs.
@@ -55,34 +55,35 @@ npm run dev                      # http://127.0.0.1:3000
 
 Other platforms should install the exact versions in `.node-version` and `.npm-version`, then run `npm ci`. CI uses these same pins. Development serving defaults to loopback. Run `npx playwright install` before browser tests after a Playwright update.
 
-## Scripts
+## Verification
 
-| Command             | Description                              |
-| ------------------- | ---------------------------------------- |
-| `npm run dev`       | Start Vite dev server                    |
-| `npm run build`     | Type-check + production build            |
-| `npm run test`      | Run Vitest test suite                    |
-| `npm run lint`      | Run ESLint on `src/`                     |
-| `npm run typecheck` | TypeScript strict-mode check             |
-| `npm run validate`  | Run all checks (typecheck → lint → test) |
+| Command | What it checks |
+| --- | --- |
+| `npm run validate` | TypeScript, ESLint and serial Vitest tests |
+| `node --test scripts/verify-ci-report.mjs scripts/verify-ci-report-log.mjs` | Capture and recovery of CI diagnostics |
+| `npx playwright test --workers=1` | Development server in Chromium, Firefox and WebKit |
+| `npm run build` | TypeScript and production browser bundles |
+| `npm run build:headless -- .workspace/replay-01` | Headless engine and build manifest in a new directory |
 
-## Project Structure
+Close any server using port 3000 before the browser suite. Use `npm run preview` to inspect the production build. For CI log recovery see [the diagnostics guide](scripts/CI-DIAGNOSTICS.md).
 
-```
-src/
-├── app/           App.tsx (root component)
-├── components/
-│   ├── charts/    ResultsChart, CustomTooltip
-│   ├── inputs/    InputSlider
-│   ├── metrics/   MetricsCard
-│   └── tables/    SummaryTable
-├── engine/        Financial simulation core
-│   ├── math.ts         Gaussian RNG, lognormal model
-│   ├── rmd.ts          IRS RMD divisor table
-│   ├── simulation.ts   Single-path simulator
-│   └── monteCarlo.ts   N-path aggregator
-├── store/         Validated state, worker scheduling and cancellation
-├── types/         TypeScript interfaces
-├── constants/     Default params, color palette
-└── utils/         Currency formatting
-```
+## How a run works
+
+| Stage | Responsibility |
+| --- | --- |
+| [Plan](src/plan) | Defaults, units, supported counts, history, derived inputs, validation and identity. URL parsing and migration stay in [url.ts](src/utils/url.ts). |
+| [Run controller](src/store/runController.ts) | Freeze the requested plan, schedule work and check that the completed result belongs to the active request. |
+| [Annual runner](src/engine/simulation.ts) | Prepare the timeline, trade dates and allocation targets. Reset accounts and random streams between paths. Each year funds consumption, applies returns, settles remaining tax and closes the ledger. |
+| [Sampling](src/engine/monteCarloSamples.ts) | Collect seeded path outcomes and merge ordered raw samples from workers. |
+| [Projection](src/engine/projection.ts) | Compute age-specific distributions and mortality weighting. Select actual histories by terminal rank. The median of each year can come from a different path. |
+| [Results](src/engine/monteCarlo.ts) | Assemble validated results with scenario and build identity for browser and headless use. |
+| [Presentation](src/components) | Render the active plan, wealth plot, comparison jobs and retirement income. The retirement view and detailed CSV share the deterministic ledger. |
+
+The main run and optional comparisons share [worker scheduling](src/store/workerJobController.ts). The [comparison hook](src/store/useComparison.ts) owns the worker lifecycle. Each panel supplies its own validation and result interpretation. Chart display changes should preserve the completed run.
+
+## Checking a change to the simulator
+
+1. Record the current plan, build, path count and seed. Use the [replay example](technical_model.md#run-identity-and-replay) to compare runs with identical inputs. Check the annual ledger, selected paths, outcome distributions and CSV. Check build identity independently because it changes when source files move.
+2. Run `npx vitest run src/engine/__tests__/profiling.test.ts` for phase timings and retained array sizes. Run `npx playwright test tests/e2e/benchmark_ui.spec.ts --workers=1` for the custom 40% bond case. This benchmark overrides spending, fees and yields. For the default, start at the root URL with no query and measure each supported count through matching ready state and result size.
+3. Keep warm and cold measurements separate, compare on the same machine, alternate build order and avoid competing tests. Include a nonzero bond allocation and a tax-sensitive plan when checking changes to market or funding logic.
+4. Keep profiles and local scenario data in ignored `.workspace/`. Use synthetic fixtures in tests. Check the staged diff for personal inputs before publishing.
